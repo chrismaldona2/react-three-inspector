@@ -42,8 +42,19 @@ import {
 
 type Syncer = () => void;
 
+export type ControlsAdapter = Pick<
+  InspectorAdapter,
+  | "acquireFolder"
+  | "addAction"
+  | "addSelect"
+  | "addColor"
+  | "addNumber"
+  | "addBoolean"
+  | "addText"
+>;
+
 interface MountContext {
-  readonly adapter: InspectorAdapter;
+  readonly adapter: ControlsAdapter;
   readonly getRoot: () => Schema;
   readonly rootName?: string;
   readonly disposers: Dispose[];
@@ -294,7 +305,7 @@ function mountSchema(
 }
 
 export function mountControls(
-  adapter: InspectorAdapter,
+  adapter: ControlsAdapter,
   group: Group,
   getRoot: () => Schema,
   rootName?: string,

@@ -1,6 +1,7 @@
 {
   "name": "react-three-inspector",
   "version": "0.1.0",
+  "description": "Declarative debug controls and Three.js WebGPU Inspector integration for React Three Fiber.",
   "type": "module",
   "sideEffects": false,
   "license": "MIT",
@@ -23,10 +24,34 @@
     "test:types": "vitest typecheck --run",
     "prepublishOnly": "npm run typecheck && npm run test && npm run test:types && npm run build"
   },
+  "keywords": [
+    "three",
+    "threejs",
+    "react-three-fiber",
+    "r3f",
+    "webgpu",
+    "inspector",
+    "debug",
+    "controls"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chrismaldona2/react-three-inspector.git"
+  },
+  "bugs": {
+    "url": "https://github.com/chrismaldona2/react-three-inspector/issues"
+  },
+  "homepage": "https://github.com/chrismaldona2/react-three-inspector#readme",
   "peerDependencies": {
-    "@react-three/fiber": "^9.0.0 || ^10.0.0-alpha.0",
-    "react": ">=18.0.0",
-    "three": ">=0.180.0 <0.188.0"
+    "@react-three/fiber": "^9.0.0",
+    "@types/three": ">=0.187.0 <0.188.0",
+    "react": ">=19.0.0",
+    "three": ">=0.187.0 <0.188.0"
+  },
+  "peerDependenciesMeta": {
+    "@types/three": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@react-three/fiber": "^9.8.2",
@@ -36,7 +61,7 @@
     "react": "^19.3.1",
     "three": "^0.187.0",
     "tsup": "^8.5.1",
-    "typescript": "^7.0.2",
+    "typescript": "^5.9.3",
     "vitest": "^5.1.2"
   }
 }
