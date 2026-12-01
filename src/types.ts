@@ -122,8 +122,16 @@ type IsOmittedKey<T, P> = [DefinedKey<P>] extends [never]
     ? true
     : false;
 
+type Widen<T> = T extends number
+  ? number
+  : T extends boolean
+    ? boolean
+    : T extends string
+      ? string
+      : T;
+
 type ResolveValue<T, P> = T extends ControlledValue
-  ? T
+  ? Widen<T>
   : IsOmittedKey<T, P> extends true
     ? [SelfValue<Unwrap<T>>] extends [never]
       ? [DefinedKey<P>] extends [keyof Unwrap<T>]
@@ -137,8 +145,8 @@ type ResolveValue<T, P> = T extends ControlledValue
 type ControlConstraints<T> = T extends ControlledValue
   ? { readonly target?: never; readonly property?: never }
   : [SelfValue<Unwrap<T>>] extends [never]
-    ? { readonly property: PropertyKey; readonly value?: never }
-    : { readonly value?: never };
+    ? { readonly property: EditableKeys<Unwrap<T>>; readonly value?: never }
+    : { readonly property?: EditableKeys<Unwrap<T>>; readonly value?: never };
 
 type SchemaEntry<T, P> =
   | ({
@@ -148,19 +156,12 @@ type SchemaEntry<T, P> =
       NoInfer<ControlConstraints<T>>)
   | (unknown extends NoInfer<T> ? FolderNode | (() => void) : never);
 
-export type PropertyMap<T extends Record<string, unknown>> = {
-  readonly [K in keyof T]?: T[K] extends ControlledValue
-    ? never
-    : EditableKeys<Unwrap<T[K]>>;
-};
+export type PropertyKeyMap = Readonly<Record<string, PropertyKey>>;
 
-export type SchemaOf<
-  T extends Record<string, unknown>,
-  P extends PropertyMap<T>,
-> = {
+export type SchemaOf<T extends Record<string, unknown>, P extends object> = {
   readonly [K in keyof T]: SchemaEntry<T[K], K extends keyof P ? P[K] : never>;
 } & {
-  readonly [K in keyof P]?: { readonly property?: P[K] };
+  readonly [K in keyof P]?: { readonly property?: P[K] | (string & {}) };
 };
 
 export type Group = ParametersGroup;

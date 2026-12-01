@@ -6,7 +6,7 @@ export type {
   InspectorControlsOptions,
   FolderNode,
   FolderOptions,
-  PropertyMap,
+  PropertyKeyMap,
   RgbLike,
   Schema,
   SchemaOf,

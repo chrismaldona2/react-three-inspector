@@ -5,7 +5,6 @@ import type {
   FolderOptions,
   InspectorControlsOptions,
   MountedControls,
-  PropertyMap,
   Schema,
   SchemaOf,
 } from "./types";
@@ -52,7 +51,7 @@ function mountLazily(
 
 export function folder<
   T extends Record<string, unknown>,
-  const P extends PropertyMap<T>,
+  const P extends object = {},
 >(children: SchemaOf<T, P>, options?: FolderOptions): FolderNode {
   return {
     isFolder: true,
@@ -63,7 +62,7 @@ export function folder<
 
 export function useInspectorControls<
   T extends Record<string, unknown>,
-  const P extends PropertyMap<T>,
+  const P extends object = {},
 >(
   name: string,
   schema: SchemaOf<T, P>,
