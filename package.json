@@ -11,7 +11,8 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
     }
   },
   "main": "./dist/index.js",
@@ -43,10 +44,10 @@
   },
   "homepage": "https://github.com/chrismaldona2/react-three-inspector#readme",
   "peerDependencies": {
-    "@react-three/fiber": "^9.0.0",
-    "@types/three": ">=0.187.0 <0.188.0",
+    "@react-three/fiber": "^9.0.0 || ^10.0.0-0",
+    "@types/three": ">=0.187.0",
     "react": ">=19.0.0",
-    "three": ">=0.187.0 <0.188.0"
+    "three": ">=0.187.0"
   },
   "peerDependenciesMeta": {
     "@types/three": {

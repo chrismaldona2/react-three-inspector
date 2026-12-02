@@ -3,20 +3,20 @@ import type { Group, NumberOptions } from "../types";
 import { isRecord } from "../utils/guards";
 import { createError } from "../utils/log";
 
-interface ItemNode {
+type ItemNode = {
   readonly parent: ItemNode | null;
   remove(item: unknown): unknown;
-}
+};
 
-interface GroupEntry {
+type GroupEntry = {
   readonly editor: unknown;
   readonly subItem: unknown;
-}
+};
 
-interface ParametersTab {
+type ParametersTab = {
   readonly groups: unknown[];
   hide(): unknown;
-}
+};
 
 type RuntimeGroup = Group & {
   readonly objects: GroupEntry[];
@@ -24,31 +24,56 @@ type RuntimeGroup = Group & {
   readonly parameters: ParametersTab;
 };
 
-function isItemNode(v: unknown): v is ItemNode {
-  return isRecord(v) && "parent" in v && typeof v.remove === "function";
+/** Checks whether `value` has the `parent` and `remove` shape of an Inspector item node. */
+function isItemNode(value: unknown): value is ItemNode {
+  if (!isRecord(value) || typeof value.remove !== "function") return false;
+
+  const parent = value.parent;
+  return (
+    parent == null || (isRecord(parent) && typeof parent.remove === "function")
+  );
 }
 
-function isParametersTab(v: unknown): v is ParametersTab {
-  return isRecord(v) && Array.isArray(v.groups) && typeof v.hide === "function";
+/** Checks whether `value` has the `editor` and `subItem` shape of a group entry. */
+function isGroupEntry(value: unknown): value is GroupEntry {
+  return isRecord(value) && "editor" in value && "subItem" in value;
 }
 
+/** Checks whether `value` has the `groups` and `hide` shape of the Parameters tab. */
+function isParametersTab(value: unknown): value is ParametersTab {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.groups) &&
+    typeof value.hide === "function"
+  );
+}
+
+/** Builds a versioned error when Three.js changes an internal Inspector field. */
+function unsupportedThreeError(detail: string): Error {
+  return createError(
+    `Unsupported three r${REVISION}: ${detail}. This three.js version is not supported yet; please open an issue.`,
+  );
+}
+
+/** @internal Asserts that `group` exposes the internal fields needed for cleanup. */
 export function assertRuntimeGroup(
   group: Group,
 ): asserts group is RuntimeGroup {
-  const candidate: unknown = group;
+  const value: unknown = group;
   if (
-    !isRecord(candidate) ||
-    !Array.isArray(candidate.objects) ||
-    !isItemNode(candidate.paramList) ||
-    !isParametersTab(candidate.parameters)
+    !isRecord(value) ||
+    !Array.isArray(value.objects) ||
+    !value.objects.every(isGroupEntry) ||
+    !isItemNode(value.paramList) ||
+    !isParametersTab(value.parameters)
   ) {
-    throw createError(
-      `Unsupported three r${REVISION}: ParametersGroup no longer exposes ` +
-        "`objects`, `paramList`, and `parameters`. This three.js version is not supported yet; please open an issue.",
+    throw unsupportedThreeError(
+      "ParametersGroup no longer exposes `objects`, `paramList`, and `parameters`",
     );
   }
 }
 
+/** @internal Removes an editor from a group's DOM list and internal `objects` array. */
 export function removeEditor(group: Group, editor: unknown): void {
   assertRuntimeGroup(group);
 
@@ -60,6 +85,7 @@ export function removeEditor(group: Group, editor: unknown): void {
   group.objects.splice(index, 1);
 }
 
+/** @internal Detaches a subfolder's DOM list from its parent group. */
 export function removeFolder(parent: Group, child: Group): void {
   assertRuntimeGroup(parent);
   assertRuntimeGroup(child);
@@ -67,6 +93,7 @@ export function removeFolder(parent: Group, child: Group): void {
   parent.paramList.remove(child.paramList);
 }
 
+/** @internal Removes a root group from the Parameters tab and hides the tab if empty. */
 export function removeRoot(group: Group): void {
   assertRuntimeGroup(group);
 
@@ -80,6 +107,7 @@ export function removeRoot(group: Group): void {
   if (groups.length === 0) group.parameters.hide();
 }
 
+/** @internal Sets `min`, `max`, and `step` attributes on a ValueNumber's input element. */
 export function applyNumberLimits(
   editor: unknown,
   limits: NumberOptions,
@@ -88,11 +116,11 @@ export function applyNumberLimits(
   if (min === undefined && max === undefined && step === undefined) return;
 
   const input = isRecord(editor) ? editor.input : undefined;
-  if (!(input instanceof HTMLInputElement)) {
-    throw createError(
-      `Unsupported three r${REVISION}: ValueNumber no longer exposes \`input\`. ` +
-        "This three.js version is not supported yet; please open an issue.",
-    );
+  if (
+    typeof HTMLInputElement === "undefined" ||
+    !(input instanceof HTMLInputElement)
+  ) {
+    throw unsupportedThreeError("ValueNumber no longer exposes `input`");
   }
 
   if (min !== undefined) input.min = String(min);

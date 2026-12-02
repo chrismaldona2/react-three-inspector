@@ -3,6 +3,7 @@ import { useInspectorEnabled } from "./config";
 import { logError } from "./utils/log";
 import { resolveWebGPURenderer, useRenderer } from "./utils/renderer";
 
+/** Initializes the inspector for the current R3F renderer when globally enabled. */
 export function useInspector(): void {
   const renderer = useRenderer();
   const enabled = useInspectorEnabled();
@@ -10,14 +11,14 @@ export function useInspector(): void {
   useEffect(() => {
     if (!enabled) return;
 
-    const gpuRenderer = resolveWebGPURenderer(renderer);
-    if (!gpuRenderer) return;
+    const webgpuRenderer = resolveWebGPURenderer(renderer);
+    if (!webgpuRenderer) return;
 
     let cancelled = false;
 
     import("./adapter/inspector")
       .then(({ ensureInspector }) => {
-        if (!cancelled) ensureInspector(gpuRenderer);
+        if (!cancelled) ensureInspector(webgpuRenderer);
       })
       .catch((error) => {
         if (!cancelled) logError("Failed to initialize inspector:", error);

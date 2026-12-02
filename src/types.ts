@@ -1,6 +1,10 @@
 import type { Color } from "three";
 import type { ParametersGroup } from "three/addons/inspector/tabs/Parameters.js";
 
+/*
+ * Value & Target Helpers
+ */
+
 export type RefLike<T> = { readonly current: T | null };
 export type Unwrap<T> = NonNullable<T extends RefLike<infer U> ? U : T>;
 
@@ -47,6 +51,11 @@ export type EditableKeys<T> = {
 
 type Choice = string | number | boolean;
 type Choices<V> = readonly V[] | Readonly<Record<string, V>>;
+type AxisLabels = Partial<Record<"x" | "y" | "z" | "w", string>>;
+
+/*
+ * Control & Schema Definitions
+ */
 
 export type NumberOptions = {
   readonly min?: number;
@@ -54,14 +63,18 @@ export type NumberOptions = {
   readonly step?: number;
 };
 
-type AxisLabels = Partial<Record<"x" | "y" | "z" | "w", string>>;
-
+/** Options for configuring a folder in the inspector. */
 export type FolderOptions = {
+  /** Whether the folder starts collapsed. */
   readonly collapsed?: boolean;
 };
 
+/** Options for configuring the inspector controls mounted by the hook. */
 export type InspectorControlsOptions = FolderOptions & {
+  /** Mounts or unmounts the controls group when toggled. Defaults to `true`. */
   readonly enabled?: boolean;
+
+  /** Rebuilds controls when any dependency changes. */
   readonly deps?: readonly unknown[];
 };
 
@@ -89,28 +102,46 @@ export type ControlledControlNode = ControlConfig & {
 
 export type ControlNode = TargetControlNode | ControlledControlNode;
 
-export interface FolderNode {
+export type FolderNode = {
   readonly isFolder: true;
   readonly children: Schema;
   readonly options?: FolderOptions;
-}
+};
 
 export type SchemaNode = ControlNode | FolderNode | (() => void);
 
 export type Schema = Readonly<Record<string, SchemaNode>>;
 
+/*
+ * Type-Level Schema Inference
+ */
+
 type Opt<V, U, X> = [Extract<V, U>] extends [never] ? never : X;
 
+// Type-checked mirror of ControlConfig that restricts options to compatible value types
 type Config<V> = {
   readonly min?: Opt<V, number | VectorLike, number>;
   readonly max?: Opt<V, number | VectorLike, number>;
   readonly step?: Opt<V, number | VectorLike, number>;
+
+  /** Custom labels for vector axes (`x`, `y`, `z`, `w`). */
   readonly labels?: Opt<V, VectorLike, AxisLabels>;
+
+  /** Whether the control's nested folder starts collapsed. */
   readonly collapsed?: Opt<V, VectorLike, boolean>;
+
+  /** Available choices for rendering the control as a dropdown. */
   readonly options?: Opt<V, Choice, Choices<Extract<V, Choice>>>;
+
+  /** Overrides automatic color detection (`true` forces a color picker, `false` disables it). */
   readonly color?: Opt<V, number | string, boolean>;
+
+  /** Optional tooltip text shown on the control. */
   readonly info?: string;
+
+  /** Delay in milliseconds before invoking `onChange`. */
   readonly debounce?: number;
+
   onChange?(value: V): void;
 };
 
@@ -130,17 +161,15 @@ type Widen<T> = T extends number
       ? string
       : T;
 
+type PropertyValue<U, K> = [K] extends [keyof U] ? ValueOf<U[K]> : Editable;
+
 type ResolveValue<T, P> = T extends ControlledValue
   ? Widen<T>
   : IsOmittedKey<T, P> extends true
     ? [SelfValue<Unwrap<T>>] extends [never]
-      ? [DefinedKey<P>] extends [keyof Unwrap<T>]
-        ? ValueOf<Unwrap<T>[DefinedKey<P>]>
-        : Editable
+      ? PropertyValue<Unwrap<T>, DefinedKey<P>>
       : SelfValue<Unwrap<T>>
-    : [DefinedKey<P>] extends [keyof Unwrap<T>]
-      ? ValueOf<Unwrap<T>[DefinedKey<P>]>
-      : Editable;
+    : PropertyValue<Unwrap<T>, DefinedKey<P>>;
 
 type ControlConstraints<T> = T extends ControlledValue
   ? { readonly target?: never; readonly property?: never }
@@ -163,6 +192,10 @@ export type SchemaOf<T extends Record<string, unknown>, P extends object> = {
 } & {
   readonly [K in keyof P]?: { readonly property?: P[K] | (string & {}) };
 };
+
+/*
+ * Internal Adapter & Mount Types
+ */
 
 export type Group = ParametersGroup;
 export type Dispose = () => void;

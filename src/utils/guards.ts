@@ -1,4 +1,5 @@
 import type { Color } from "three";
+import type { WebGPURenderer } from "three/webgpu";
 import type {
   ControlledControlNode,
   ControlNode,
@@ -8,7 +9,6 @@ import type {
   TargetControlNode,
   VectorLike,
 } from "../types";
-import type { WebGPURenderer } from "three/webgpu";
 
 export type UnknownRecord = Record<string, unknown>;
 
@@ -17,71 +17,80 @@ export type Axis = (typeof AXES)[number];
 
 const HEX_COLOR_RE = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
 
-export function isRecord(v: unknown): v is UnknownRecord {
-  return typeof v === "object" && v !== null;
+export function isRecord(value: unknown): value is UnknownRecord {
+  return typeof value === "object" && value !== null;
 }
 
-export function isNumber(v: unknown): v is number {
-  return typeof v === "number";
+export function isNumber(value: unknown): value is number {
+  return typeof value === "number";
 }
 
-export function isBoolean(v: unknown): v is boolean {
-  return typeof v === "boolean";
+export function isBoolean(value: unknown): value is boolean {
+  return typeof value === "boolean";
 }
 
-export function isString(v: unknown): v is string {
-  return typeof v === "string";
+export function isString(value: unknown): value is string {
+  return typeof value === "string";
 }
 
-export function isChoice(v: unknown): v is string | number | boolean {
-  return isString(v) || isNumber(v) || isBoolean(v);
+/** Checks whether `value` is a valid select option value. */
+export function isChoice(value: unknown): value is string | number | boolean {
+  return isString(value) || isNumber(value) || isBoolean(value);
 }
 
-export function isColor(v: unknown): v is Color {
-  return isRecord(v) && v.isColor === true;
+export function isColor(value: unknown): value is Color {
+  return isRecord(value) && value.isColor === true;
 }
 
-export function isRgb(v: unknown): v is RgbLike {
+export function isRgb(value: unknown): value is RgbLike {
+  // THREE.Color instances excluded
   return (
-    isRecord(v) &&
-    !isColor(v) &&
-    isNumber(v.r) &&
-    isNumber(v.g) &&
-    isNumber(v.b)
+    isRecord(value) &&
+    !isColor(value) &&
+    isNumber(value.r) &&
+    isNumber(value.g) &&
+    isNumber(value.b)
   );
 }
 
-export function isHexColorString(v: unknown): v is string {
-  return isString(v) && HEX_COLOR_RE.test(v);
+export function isHexColorString(value: unknown): value is string {
+  return isString(value) && HEX_COLOR_RE.test(value);
 }
 
-export function isVector(v: unknown): v is VectorLike {
+export function isVector(value: unknown): value is VectorLike {
+  // Quaternions excluded (tweaking quaternions axes independently breaks unit-length rotations)
   return (
-    isRecord(v) &&
-    v.isQuaternion !== true &&
-    isNumber(v.x) &&
-    isNumber(v.y) &&
-    (!("z" in v) || isNumber(v.z)) &&
-    (!("w" in v) || isNumber(v.w))
+    isRecord(value) &&
+    value.isQuaternion !== true &&
+    isNumber(value.x) &&
+    isNumber(value.y) &&
+    (!("z" in value) || isNumber(value.z)) &&
+    (!("w" in value) || isNumber(value.w))
   );
 }
 
-export function isFolderNode(v: SchemaNode | undefined): v is FolderNode {
-  return v !== undefined && "isFolder" in v && v.isFolder === true;
+export function isFolderNode(node: SchemaNode | undefined): node is FolderNode {
+  return node !== undefined && "isFolder" in node && node.isFolder === true;
 }
 
-export function isControlNode(v: SchemaNode | undefined): v is ControlNode {
-  return v !== undefined && typeof v !== "function" && !isFolderNode(v);
+export function isControlNode(
+  node: SchemaNode | undefined,
+): node is ControlNode {
+  return (
+    node !== undefined && typeof node !== "function" && !isFolderNode(node)
+  );
 }
 
-export function isControlledNode(v: ControlNode): v is ControlledControlNode {
-  return !("target" in v);
+export function isControlledNode(
+  node: ControlNode,
+): node is ControlledControlNode {
+  return !("target" in node);
 }
 
-export function isTargetNode(v: ControlNode): v is TargetControlNode {
-  return "target" in v;
+export function isTargetNode(node: ControlNode): node is TargetControlNode {
+  return "target" in node;
 }
 
-export function isWebGPURenderer(v: unknown): v is WebGPURenderer {
-  return isRecord(v) && v.isWebGPURenderer === true;
+export function isWebGPURenderer(value: unknown): value is WebGPURenderer {
+  return isRecord(value) && value.isWebGPURenderer === true;
 }

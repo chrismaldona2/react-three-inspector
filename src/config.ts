@@ -1,16 +1,12 @@
 import { useSyncExternalStore } from "react";
 
-export interface InspectorConfig {
-  readonly enabled?: boolean;
-}
-
 let globalEnabled = true;
-const listeners = new Set<() => void>();
+const subscribers = new Set<() => void>();
 
 function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
+  subscribers.add(listener);
   return () => {
-    listeners.delete(listener);
+    subscribers.delete(listener);
   };
 }
 
@@ -18,12 +14,32 @@ function getSnapshot(): boolean {
   return globalEnabled;
 }
 
+/** Global options for `react-three-inspector`. */
+export type InspectorConfig = {
+  /**
+   * Enables or disables the inspector and all controls globally.
+   * @default true
+   */
+  readonly enabled?: boolean;
+};
+
+/**
+ * Updates global inspector settings.
+ *
+ * @example
+ * ```ts
+ * configureInspector({ enabled: import.meta.env.DEV });
+ * ```
+ */
 export function configureInspector(config: InspectorConfig): void {
   if (config.enabled === undefined || config.enabled === globalEnabled) return;
   globalEnabled = config.enabled;
-  for (const listener of [...listeners]) listener();
+
+  // Snapshot the set so add/delete during notification won't affect this pass
+  for (const listener of [...subscribers]) listener();
 }
 
+/** @internal Returns the current global `enabled` state. */
 export function useInspectorEnabled(): boolean {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

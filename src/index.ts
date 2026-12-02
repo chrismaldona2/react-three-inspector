@@ -1,12 +1,11 @@
-export { configureInspector } from "./config";
-export type { InspectorConfig } from "./config";
+export { configureInspector, type InspectorConfig } from "./config";
 export { useInspector } from "./use-inspector";
 export { folder, useInspectorControls } from "./use-inspector-controls";
+
 export type {
-  InspectorControlsOptions,
   FolderNode,
   FolderOptions,
-  PropertyKeyMap,
+  InspectorControlsOptions,
   RgbLike,
   Schema,
   SchemaOf,

@@ -8,7 +8,7 @@ import type {
   Slot,
 } from "../../src/types";
 
-interface FakeControl {
+type FakeControl = {
   kind: string;
   name: string;
   slot?: Slot<unknown>;
@@ -16,7 +16,7 @@ interface FakeControl {
   spec?: ControlSpec;
   pushed: unknown[];
   disposed: boolean;
-}
+};
 
 function createFakeAdapter() {
   const controls: FakeControl[] = [];

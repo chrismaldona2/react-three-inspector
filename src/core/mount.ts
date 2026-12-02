@@ -40,8 +40,9 @@ import {
   typedSlot,
 } from "./slots";
 
-type Syncer = () => void;
+type Sync = () => void;
 
+/** @internal Subset of InspectorAdapter used to mount controls. */
 export type ControlsAdapter = Pick<
   InspectorAdapter,
   | "acquireFolder"
@@ -53,14 +54,15 @@ export type ControlsAdapter = Pick<
   | "addText"
 >;
 
-interface MountContext {
+type MountContext = {
   readonly adapter: ControlsAdapter;
   readonly getRoot: () => Schema;
   readonly rootName?: string;
   readonly disposers: Dispose[];
-  readonly syncers: Syncer[];
-}
+  readonly syncers: Sync[];
+};
 
+/** Formats a schema path for warnings, prefixed with the root group name if present. */
 function formatPath(
   rootName: string | undefined,
   path: readonly string[],
@@ -68,6 +70,7 @@ function formatPath(
   return rootName ? `${rootName}/${path.join("/")}` : path.join("/");
 }
 
+/** Walks a schema by key path and returns the matching node, if any. */
 function findNode(
   root: Schema,
   path: readonly string[],
@@ -85,6 +88,7 @@ function findNode(
   return node;
 }
 
+/** Returns the latest ControlNode at `path`, or null. */
 function controlAt(
   getRoot: () => Schema,
   path: readonly string[],
@@ -93,35 +97,82 @@ function controlAt(
   return isControlNode(node) ? node : null;
 }
 
+/** Runs all disposers in reverse order and clears the array. */
+function disposeAll(disposers: Dispose[]): void {
+  let firstError: unknown;
+  let hasError = false;
+
+  // Run in reverse so child controls and subfolders are removed before parent groups
+  for (let i = disposers.length - 1; i >= 0; i--) {
+    try {
+      disposers[i]();
+    } catch (error) {
+      if (!hasError) {
+        firstError = error;
+        hasError = true;
+      } else {
+        logError("Additional cleanup error:", error);
+      }
+    }
+  }
+
+  disposers.length = 0;
+  if (hasError) throw firstError;
+}
+
+/** Picks a color slot for supported color values, or returns null if the value isn't a color. */
+function createColorSlot(
+  value: unknown,
+  colorFlag: boolean | undefined,
+  access: ReturnType<typeof accessOf>,
+  onCommit: (value: unknown) => void,
+): Slot<number> | null {
+  if (colorFlag === true && isNumber(value))
+    return hexNumberSlot(access, onCommit);
+  if (colorFlag !== false && isHexColorString(value))
+    return hexStringSlot(access, onCommit);
+
+  if (isColor(value)) return colorSlot(access, onCommit);
+  if (isRgb(value)) return rgbSlot(access, onCommit);
+
+  return null;
+}
+
+/** Registers a control and tracks external value changes when controlled. */
 function registerControl<T>(
   ctx: MountContext,
   controlled: boolean,
   slot: Slot<T>,
   create: (slot: Slot<T>) => ControlHandle<T>,
 ): void {
-  let last = slot.get();
-  const tracked: Slot<T> = controlled
-    ? {
-        get: () => slot.get(),
-        set: (next) => {
-          last = next;
-          slot.set(next);
-        },
-      }
-    : slot;
+  if (!controlled) {
+    const handle = create(slot);
+    ctx.disposers.push(handle.dispose);
+    return;
+  }
 
-  const handle = create(tracked);
+  // Track the last value so sync() only pushes external changes back to the editor
+  let lastValue = slot.get();
+  const trackedSlot: Slot<T> = {
+    get: () => slot.get(),
+    set: (next) => {
+      lastValue = next;
+      slot.set(next);
+    },
+  };
+
+  const handle = create(trackedSlot);
   ctx.disposers.push(handle.dispose);
-  if (!controlled) return;
 
   ctx.syncers.push(() => {
     const next = slot.get();
-    if (Object.is(next, last)) return;
-    last = next;
+    if (Object.is(next, lastValue)) return;
+    lastValue = next;
     handle.push(next);
   });
 }
 
+/** Resolves a control's value, picks the matching editor, and registers it in `group`. */
 function mountControl(
   ctx: MountContext,
   group: Group,
@@ -157,52 +208,46 @@ function mountControl(
   const notifier = createNotifier(resolve);
   disposers.push(notifier.cancel);
 
-  const { min, max, step, info, options: choices, color } = node;
+  const { min, max, step, info, options, color } = node;
   const spec = { name: label, info };
 
-  if (choices !== undefined && !isChoice(value)) {
+  if (options !== undefined) {
+    if (isChoice(value)) {
+      const slot = typedSlot(
+        access,
+        isChoice,
+        value,
+        displayPath,
+        notifier.notify,
+      );
+      registerControl(ctx, controlled, slot, (s) =>
+        adapter.addSelect(group, s, { ...spec, options }),
+      );
+      return;
+    }
+
     warnOnce(
       `"${displayPath}": \`options\` ignored because value is not a string, number, or boolean.`,
     );
   }
 
-  if (choices !== undefined && isChoice(value)) {
-    const slot = typedSlot(
-      access,
-      isChoice,
-      value,
-      displayPath,
-      notifier.notify,
-    );
-    registerControl(ctx, controlled, slot, (s) =>
-      adapter.addSelect(group, s, { ...spec, options: choices }),
-    );
-  } else if (color === true && isNumber(value)) {
-    const slot = hexNumberSlot(access, notifier.notify);
-    registerControl(ctx, controlled, slot, (s) =>
+  const colorInputSlot = createColorSlot(value, color, access, notifier.notify);
+  if (colorInputSlot !== null) {
+    registerControl(ctx, controlled, colorInputSlot, (s) =>
       adapter.addColor(group, s, spec),
     );
-  } else if (color !== false && isHexColorString(value)) {
-    const slot = hexStringSlot(access, notifier.notify);
-    registerControl(ctx, controlled, slot, (s) =>
-      adapter.addColor(group, s, spec),
-    );
-  } else if (isColor(value)) {
-    const slot = colorSlot(access, notifier.notify);
-    registerControl(ctx, controlled, slot, (s) =>
-      adapter.addColor(group, s, spec),
-    );
-  } else if (isRgb(value)) {
-    const slot = rgbSlot(access, notifier.notify);
-    registerControl(ctx, controlled, slot, (s) =>
-      adapter.addColor(group, s, spec),
-    );
-  } else if (isNumber(value)) {
+    return;
+  }
+
+  if (isNumber(value)) {
     const slot = typedSlot(access, isNumber, 0, displayPath, notifier.notify);
     registerControl(ctx, controlled, slot, (s) =>
       adapter.addNumber(group, s, { ...spec, min, max, step }),
     );
-  } else if (isBoolean(value)) {
+    return;
+  }
+
+  if (isBoolean(value)) {
     const slot = typedSlot(
       access,
       isBoolean,
@@ -213,12 +258,18 @@ function mountControl(
     registerControl(ctx, controlled, slot, (s) =>
       adapter.addBoolean(group, s, spec),
     );
-  } else if (isString(value)) {
+    return;
+  }
+
+  if (isString(value)) {
     const slot = typedSlot(access, isString, "", displayPath, notifier.notify);
     registerControl(ctx, controlled, slot, (s) =>
       adapter.addText(group, s, spec),
     );
-  } else if (isVector(value)) {
+    return;
+  }
+
+  if (isVector(value)) {
     const folder = adapter.acquireFolder(group, label, {
       collapsed: node.collapsed,
     });
@@ -237,34 +288,15 @@ function mountControl(
         }),
       );
     }
-  } else {
-    warnOnce(
-      `"${displayPath}": unsupported value type (${typeof value}), skipped.`,
-    );
-  }
-}
-
-function disposeAll(disposers: Dispose[]): void {
-  let firstError: unknown;
-  let hasError = false;
-
-  for (let i = disposers.length - 1; i >= 0; i--) {
-    try {
-      disposers[i]();
-    } catch (error) {
-      if (!hasError) {
-        firstError = error;
-        hasError = true;
-      } else {
-        logError("Additional cleanup error:", error);
-      }
-    }
+    return;
   }
 
-  disposers.length = 0;
-  if (hasError) throw firstError;
+  warnOnce(
+    `"${displayPath}": unsupported value type (${typeof value}), skipped.`,
+  );
 }
 
+/** Recursively walks `schema` and registers its actions, folders, and controls into `ctx`. */
 function mountSchema(
   ctx: MountContext,
   group: Group,
@@ -275,6 +307,7 @@ function mountSchema(
     const nodePath = [...path, key];
 
     if (typeof node === "function") {
+      // Look up the latest callback on each click so actions never run stale closures
       const run = () => {
         const latest = findNode(ctx.getRoot(), nodePath);
         if (typeof latest === "function") latest();
@@ -284,9 +317,9 @@ function mountSchema(
     }
 
     if (isFolderNode(node)) {
-      const sub = ctx.adapter.acquireFolder(group, key, node.options);
-      ctx.disposers.push(sub.dispose);
-      mountSchema(ctx, sub.group, node.children, nodePath);
+      const folder = ctx.adapter.acquireFolder(group, key, node.options);
+      ctx.disposers.push(folder.dispose);
+      mountSchema(ctx, folder.group, node.children, nodePath);
       continue;
     }
 
@@ -304,6 +337,7 @@ function mountSchema(
   }
 }
 
+/** @internal Mounts a schema into an existing group and returns sync/dispose controls. */
 export function mountControls(
   adapter: ControlsAdapter,
   group: Group,
@@ -344,6 +378,7 @@ export function mountControls(
   };
 }
 
+/** @internal Acquires a root group on the renderer's Inspector and mounts a schema into it. */
 export function mountInspectorControls(
   renderer: WebGPURenderer,
   name: string,
@@ -365,9 +400,14 @@ export function mountInspectorControls(
     throw error;
   }
 
+  let disposed = false;
+
   return {
     sync: controls.sync,
     dispose() {
+      if (disposed) return;
+      disposed = true;
+      // disposeAll runs in reverse, so controls are disposed before the root group
       disposeAll([root.dispose, controls.dispose]);
     },
   };

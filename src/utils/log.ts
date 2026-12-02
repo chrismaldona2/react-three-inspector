@@ -8,14 +8,18 @@ export function warnOnce(message: string): void {
 }
 
 export function logError(message: string, error?: unknown): void {
-  if (error !== undefined) console.error(`${PREFIX} ${message}`, error);
-  else console.error(`${PREFIX} ${message}`);
+  if (error !== undefined) {
+    console.error(`${PREFIX} ${message}`, error);
+  } else {
+    console.error(`${PREFIX} ${message}`);
+  }
 }
 
 export function createError(message: string): Error {
   return new Error(`${PREFIX} ${message}`);
 }
 
+/** Clears seen warnings. Intended for testing. */
 export function resetWarnings(): void {
   seenWarnings.clear();
 }
