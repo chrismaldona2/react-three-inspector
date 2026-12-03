@@ -1,4 +1,4 @@
-import { Color, Vector3 } from "three";
+import { Color, Euler, Quaternion, Vector2, Vector3 } from "three/webgpu";
 import { describe, expectTypeOf, it } from "vitest";
 import { folder, useInspectorControls } from "../src/index";
 
@@ -8,7 +8,11 @@ describe("useInspectorControls type inference", () => {
     const uniforms = { uTime: { value: 0 }, uColor: { value: new Color() } };
     const singleUniform = { value: 1.5 };
     const color = new Color();
-    const vec = new Vector3();
+    const rgb = { r: 1, g: 0.5, b: 0 };
+    const vec2 = new Vector2();
+    const vec3 = new Vector3();
+    const euler = new Euler();
+    const quat = new Quaternion();
     const ref: { current: { intensity: number } | null } = { current: null };
 
     useInspectorControls("Box", {
@@ -64,13 +68,59 @@ describe("useInspectorControls type inference", () => {
         },
       },
       directVector: {
-        target: vec,
+        target: vec3,
         min: -5,
         max: 5,
         labels: { x: "X", y: "Y", z: "Z" },
         collapsed: true,
         onChange: (v) => {
           expectTypeOf(v).toEqualTypeOf<Vector3>();
+        },
+      },
+      directVec2: {
+        target: vec2,
+        onChange: (v) => {
+          expectTypeOf(v).toEqualTypeOf<Vector2>();
+        },
+      },
+      directEuler: {
+        target: euler,
+        onChange: (v) => {
+          expectTypeOf(v).toEqualTypeOf<Euler>();
+        },
+      },
+      directRgb: {
+        target: rgb,
+        onChange: (v) => {
+          expectTypeOf(v).toEqualTypeOf<{ r: number; g: number; b: number }>();
+        },
+      },
+      quaternionAxis: {
+        target: quat,
+        property: "w",
+        onChange: (v) => {
+          expectTypeOf(v).toEqualTypeOf<number>();
+        },
+      },
+      selectNumber: {
+        value: 1,
+        options: [1, 2, 3],
+        onChange: (v) => {
+          expectTypeOf(v).toEqualTypeOf<number>();
+        },
+      },
+      colorOverrideNum: {
+        value: 0xff0000,
+        color: true,
+        onChange: (v) => {
+          expectTypeOf(v).toEqualTypeOf<number>();
+        },
+      },
+      colorOverrideStr: {
+        value: "#ff0000",
+        color: false,
+        onChange: (v) => {
+          expectTypeOf(v).toEqualTypeOf<string>();
         },
       },
       refTarget: {
@@ -112,6 +162,9 @@ describe("useInspectorControls type inference", () => {
 
   it("rejects invalid properties, unknown options, and mismatched control options", () => {
     const state = { speed: 1, active: true };
+    const withFn = { speed: 1, fn: () => {} };
+    const vec = new Vector3();
+    const quat = new Quaternion();
 
     useInspectorControls("Invalid", {
       badProperty: {
@@ -144,8 +197,37 @@ describe("useInspectorControls type inference", () => {
         // @ts-expect-error cannot combine target and value
         value: 1,
       },
+      badKeyKind: {
+        target: withFn,
+        // @ts-expect-error functions are not editable values
+        property: "fn",
+      },
       // @ts-expect-error control must provide target or value
       emptyControl: {},
+      // @ts-expect-error Quaternion cannot be edited as a whole; property is required
+      quaternionTarget: {
+        target: quat,
+      },
+      mismatchedOptions: {
+        value: 1,
+        // @ts-expect-error string options are not valid for a number value
+        options: ["a", "b"],
+      },
+      labelsOnNumber: {
+        value: 1,
+        // @ts-expect-error labels only apply to vector values
+        labels: { x: "X" },
+      },
+      optionsOnVector: {
+        target: vec,
+        // @ts-expect-error options only apply to string, number, or boolean values
+        options: [1, 2],
+      },
+      minOnString: {
+        value: "text",
+        // @ts-expect-error min is not valid on string controls
+        min: 0,
+      },
     });
   });
 });

@@ -1,7 +1,7 @@
-import { REVISION } from "three";
+import { REVISION } from "three/webgpu";
 import type { Group, NumberOptions } from "../types";
 import { isRecord } from "../utils/guards";
-import { createError } from "../utils/log";
+import { PREFIX } from "../utils/log";
 
 type ItemNode = {
   readonly parent: ItemNode | null;
@@ -48,11 +48,14 @@ function isParametersTab(value: unknown): value is ParametersTab {
   );
 }
 
-/** Builds a versioned error when Three.js changes an internal Inspector field. */
-function unsupportedThreeError(detail: string): Error {
-  return createError(
-    `Unsupported three r${REVISION}: ${detail}. This three.js version is not supported yet; please open an issue.`,
-  );
+/** @internal Thrown when Three.js no longer exposes an expected Inspector field. */
+export class UnsupportedThreeError extends Error {
+  constructor(detail: string) {
+    super(
+      `${PREFIX} Unsupported three r${REVISION}: ${detail}. This three.js version is not supported yet; please open an issue.`,
+    );
+    this.name = "UnsupportedThreeError";
+  }
 }
 
 /** @internal Asserts that `group` exposes the internal fields needed for cleanup. */
@@ -67,7 +70,7 @@ export function assertRuntimeGroup(
     !isItemNode(value.paramList) ||
     !isParametersTab(value.parameters)
   ) {
-    throw unsupportedThreeError(
+    throw new UnsupportedThreeError(
       "ParametersGroup no longer exposes `objects`, `paramList`, and `parameters`",
     );
   }
@@ -120,7 +123,7 @@ export function applyNumberLimits(
     typeof HTMLInputElement === "undefined" ||
     !(input instanceof HTMLInputElement)
   ) {
-    throw unsupportedThreeError("ValueNumber no longer exposes `input`");
+    throw new UnsupportedThreeError("ValueNumber no longer exposes `input`");
   }
 
   if (min !== undefined) input.min = String(min);

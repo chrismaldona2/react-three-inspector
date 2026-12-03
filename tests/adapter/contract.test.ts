@@ -16,6 +16,7 @@ describe("three.js runtime contract", () => {
       canvas: document.createElement("canvas"),
     });
     expect(isWebGPURenderer(renderer)).toBe(true);
+    renderer.dispose();
   });
 
   it("ParametersGroup exposes objects, paramList, and parameters and supports removal", () => {

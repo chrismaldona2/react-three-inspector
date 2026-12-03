@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Inspector } from "three/addons/inspector/Inspector.js";
 import { Parameters } from "three/addons/inspector/tabs/Parameters.js";
-import { InspectorAdapter } from "../../src/adapter/inspector";
+import { ensureInspector, InspectorAdapter } from "../../src/adapter/inspector";
 import { assertRuntimeGroup } from "../../src/adapter/internals";
 import type { Slot } from "../../src/types";
+import type { WebGPURenderer } from "three/webgpu";
 
 function createTestAdapter() {
   const tab = new Parameters({} as string);
@@ -164,5 +165,158 @@ describe("InspectorAdapter", () => {
 
     expect(root.group.objects).toHaveLength(0);
     root.dispose();
+  });
+
+  it("clamps max-only numbers when a larger value is typed", () => {
+    const { adapter } = createTestAdapter();
+    const root = adapter.acquireRoot("MaxOnlyGuard");
+
+    let current = 5;
+    const set = vi.fn((next: number) => {
+      current = next;
+    });
+    const slot: Slot<number> = { get: () => current, set };
+
+    const handle = adapter.addNumber(root.group, slot, {
+      name: "height",
+      max: 10,
+    });
+
+    assertRuntimeGroup(root.group);
+    const input = root.group.paramList.domElement.querySelector("input");
+    expect(input).toBeInstanceOf(HTMLInputElement);
+    expect(input!.max).toBe("10");
+
+    input!.value = "20";
+    input!.dispatchEvent(new Event("change"));
+    expect(set).toHaveBeenCalledTimes(1);
+    expect(set).toHaveBeenCalledWith(10);
+    expect(current).toBe(10);
+    expect(input!.value).toBe("10");
+
+    handle.dispose();
+    root.dispose();
+  });
+});
+
+describe("addNumber option sanitizing", () => {
+  function mount(limits: { min?: number; max?: number; step?: number }) {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { adapter } = createTestAdapter();
+    const root = adapter.acquireRoot("Sanitize");
+
+    let current = 1;
+    const slot: Slot<number> = {
+      get: () => current,
+      set: (v) => (current = v),
+    };
+    adapter.addNumber(root.group, slot, { name: "n", ...limits });
+
+    assertRuntimeGroup(root.group);
+    const input = root.group.paramList.domElement.querySelector("input")!;
+    return { warn, input, read: () => current };
+  }
+
+  function baseline() {
+    const { input } = mount({});
+    return { min: input.min, max: input.max, step: input.step };
+  }
+
+  it.each([
+    ["min > max", { min: 10, max: 0 }],
+    ["NaN min", { min: NaN, max: 10 }],
+    ["Infinity max", { min: 0, max: Infinity }],
+    ["-Infinity min", { min: -Infinity, max: 10 }],
+  ])("warns once and ignores limits for %s", (_label, limits) => {
+    const base = baseline();
+    const { warn, input, read } = mount(limits);
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(input.min).toBe(base.min);
+    expect(input.max).toBe(base.max);
+
+    input.value = "999";
+    input.dispatchEvent(new Event("change"));
+    expect(read()).toBe(999);
+    input.value = "-999";
+    input.dispatchEvent(new Event("change"));
+    expect(read()).toBe(-999);
+  });
+
+  it.each([0, -1, NaN, Infinity])("warns once and ignores step %s", (step) => {
+    const base = baseline();
+    const { warn, input } = mount({ step });
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(input.step).toBe(base.step);
+  });
+
+  it("keeps valid bounds when only step is invalid", () => {
+    const { warn, input } = mount({ min: 0, max: 10, step: 0 });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(input.min).toBe("0");
+    expect(input.max).toBe("10");
+  });
+
+  it("applies a valid step without warning", () => {
+    const { warn, input } = mount({ step: 0.5 });
+    expect(warn).not.toHaveBeenCalled();
+    expect(input.step).toBe("0.5");
+  });
+});
+
+describe("ensureInspector", () => {
+  it.each([
+    "pointerdown",
+    "click",
+    "dblclick",
+    "contextmenu",
+    "wheel",
+    "keydown",
+    "keyup",
+  ])("stops %s from bubbling out of the inspector DOM", (type) => {
+    const fakeRenderer = { inspector: undefined } as unknown as WebGPURenderer;
+    const inspector = ensureInspector(fakeRenderer);
+    const parent = document.createElement("div");
+    parent.appendChild(inspector.domElement);
+
+    const parentSpy = vi.fn();
+    parent.addEventListener(type, parentSpy);
+    inspector.domElement.dispatchEvent(new Event(type, { bubbles: true }));
+    expect(parentSpy).not.toHaveBeenCalled();
+  });
+
+  it.each(["pointermove", "pointerup"])(
+    "lets %s bubble so number drags reach document listeners",
+    (type) => {
+      const fakeRenderer = {
+        inspector: undefined,
+      } as unknown as WebGPURenderer;
+      const inspector = ensureInspector(fakeRenderer);
+      const parent = document.createElement("div");
+      parent.appendChild(inspector.domElement);
+
+      const parentSpy = vi.fn();
+      parent.addEventListener(type, parentSpy);
+      inspector.domElement.dispatchEvent(new Event(type, { bubbles: true }));
+      expect(parentSpy).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("preserves an existing user-created Inspector", () => {
+    const existing = { createParameters: vi.fn() } as unknown as Inspector;
+    const fakeRenderer = { inspector: existing } as unknown as WebGPURenderer;
+
+    expect(ensureInspector(fakeRenderer)).toBe(existing);
+    expect(fakeRenderer.inspector).toBe(existing);
+  });
+
+  it("replaces a base inspector without createParameters and is idempotent", () => {
+    const fakeRenderer = { inspector: {} } as unknown as WebGPURenderer;
+    const inspector = ensureInspector(fakeRenderer);
+
+    expect(fakeRenderer.inspector).toBe(inspector);
+    expect(typeof inspector.createParameters).toBe("function");
+    expect(ensureInspector(fakeRenderer)).toBe(inspector);
   });
 });

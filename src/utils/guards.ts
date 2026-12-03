@@ -1,5 +1,4 @@
-import type { Color } from "three";
-import type { WebGPURenderer } from "three/webgpu";
+import type { Color, WebGPURenderer } from "three/webgpu";
 import type {
   ControlledControlNode,
   ControlNode,
@@ -64,8 +63,8 @@ export function isVector(value: unknown): value is VectorLike {
     value.isQuaternion !== true &&
     isNumber(value.x) &&
     isNumber(value.y) &&
-    (!("z" in value) || isNumber(value.z)) &&
-    (!("w" in value) || isNumber(value.w))
+    (value.z === undefined || isNumber(value.z)) &&
+    (value.w === undefined || isNumber(value.w))
   );
 }
 

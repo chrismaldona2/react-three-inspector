@@ -16,6 +16,7 @@ import {
 } from "../../src/core/slots";
 import type { ControlNode } from "../../src/types";
 import { isNumber } from "../../src/utils/guards";
+import { Color } from "three/webgpu";
 
 describe("resolveTarget", () => {
   it("returns plain objects as-is and unwraps ref-like objects", () => {
@@ -93,6 +94,19 @@ describe("accessOf", () => {
     const access = accessOf(() => null);
     expect(access.get()).toBeUndefined();
     expect(() => access.set(1)).not.toThrow();
+  });
+
+  it("follows dynamic target replacement across renders", () => {
+    let target = { speed: 1 };
+    const access = accessOf(() => ({ target, property: "speed" }));
+
+    expect(access.get()).toBe(1);
+
+    target = { speed: 10 };
+    expect(access.get()).toBe(10);
+
+    access.set(20);
+    expect(target.speed).toBe(20);
   });
 });
 
@@ -206,6 +220,35 @@ describe("slots", () => {
     expect(onWrite).toHaveBeenCalledWith(rgb);
   });
 
+  it("colorSlot reads and mutates a real THREE.Color instance in place", () => {
+    const color = new Color("#ff0000");
+    const onWrite = vi.fn();
+    const access = accessOf(() => ({ target: color }));
+    const slot = colorSlot(access, onWrite);
+
+    expect(slot.get()).toBe(0xff0000);
+    slot.set(0x00ff00);
+    expect(color.getHex()).toBe(0x00ff00);
+    expect(onWrite).toHaveBeenCalledWith(color);
+  });
+
+  it("documents the color-space gap between colorSlot and rgbSlot", () => {
+    const color = new Color().setRGB(0.5, 0.5, 0.5);
+    const plain = { r: 0.5, g: 0.5, b: 0.5 };
+
+    const fromColor = colorSlot(
+      accessOf(() => ({ target: color })),
+      vi.fn(),
+    ).get();
+    const fromPlain = rgbSlot(
+      accessOf(() => ({ target: plain })),
+      vi.fn(),
+    ).get();
+
+    expect(fromPlain).toBe(0x808080);
+    expect(fromColor).toBe(0xbcbcbc);
+  });
+
   it("axisSlot reads and mutates a single vector axis", () => {
     const vec = { x: 1, y: 2, z: 3 };
     const onWrite = vi.fn();
@@ -280,5 +323,76 @@ describe("createNotifier", () => {
 
     expect(() => notifier.notify(1)).not.toThrow();
     expect(errorSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([-50, NaN, Infinity, -Infinity])(
+    "warns once for invalid debounce %s and still emits synchronously",
+    (debounce) => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const onChange = vi.fn();
+      const notifier = createNotifier(() => ({ value: 1, debounce, onChange }));
+
+      notifier.notify(1);
+      notifier.notify(2);
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each([undefined, 0, 100])(
+    "does not warn for valid debounce %s",
+    (debounce) => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const notifier = createNotifier(() => ({
+        value: 1,
+        debounce,
+        onChange: () => {},
+      }));
+
+      notifier.notify(1);
+      notifier.cancel();
+
+      expect(warn).not.toHaveBeenCalled();
+    },
+  );
+
+  it("uses the latest onChange handler at emit time", () => {
+    const first = vi.fn();
+    const second = vi.fn();
+    let handler = first;
+    const notifier = createNotifier(() => ({ value: 1, onChange: handler }));
+
+    handler = second;
+    notifier.notify(1);
+
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledWith(1);
+  });
+
+  it("reports pending only while a debounced notification is waiting", () => {
+    vi.useFakeTimers();
+    const notifier = createNotifier(() => ({
+      value: 1,
+      debounce: 100,
+      onChange: () => {},
+    }));
+
+    expect(notifier.pending()).toBe(false);
+    notifier.notify(1);
+    expect(notifier.pending()).toBe(true);
+    vi.advanceTimersByTime(100);
+    expect(notifier.pending()).toBe(false);
+
+    notifier.notify(2);
+    expect(notifier.pending()).toBe(true);
+    notifier.cancel();
+    expect(notifier.pending()).toBe(false);
+  });
+
+  it("is never pending without debounce", () => {
+    const notifier = createNotifier(() => ({ value: 1, onChange: () => {} }));
+    notifier.notify(1);
+    expect(notifier.pending()).toBe(false);
   });
 });

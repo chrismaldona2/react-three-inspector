@@ -28,6 +28,8 @@ import {
 } from "../utils/guards";
 import { logError, warnOnce } from "../utils/log";
 import {
+  type Access,
+  type Notifier,
   type Resolve,
   accessOf,
   axisSlot,
@@ -79,7 +81,10 @@ function findNode(
   let node: SchemaNode | undefined;
 
   for (let i = 0; i < path.length; i++) {
-    node = schema[path[i]];
+    const key = path[i];
+    if (!Object.hasOwn(schema, key)) return undefined;
+
+    node = schema[key];
     if (node === undefined) return undefined;
     if (isFolderNode(node)) schema = node.children;
     else if (i !== path.length - 1) return undefined;
@@ -124,7 +129,7 @@ function disposeAll(disposers: Dispose[]): void {
 function createColorSlot(
   value: unknown,
   colorFlag: boolean | undefined,
-  access: ReturnType<typeof accessOf>,
+  access: Access,
   onCommit: (value: unknown) => void,
 ): Slot<number> | null {
   if (colorFlag === true && isNumber(value))
@@ -142,6 +147,7 @@ function createColorSlot(
 function registerControl<T>(
   ctx: MountContext,
   controlled: boolean,
+  notifier: Notifier,
   slot: Slot<T>,
   create: (slot: Slot<T>) => ControlHandle<T>,
 ): void {
@@ -165,8 +171,11 @@ function registerControl<T>(
   ctx.disposers.push(handle.dispose);
 
   ctx.syncers.push(() => {
+    if (notifier.pending()) return;
+
     const next = slot.get();
     if (Object.is(next, lastValue)) return;
+
     lastValue = next;
     handle.push(next);
   });
@@ -205,7 +214,7 @@ function mountControl(
     );
   }
 
-  const notifier = createNotifier(resolve);
+  const notifier = createNotifier(resolve, displayPath);
   disposers.push(notifier.cancel);
 
   const { min, max, step, info, options, color } = node;
@@ -220,7 +229,7 @@ function mountControl(
         displayPath,
         notifier.notify,
       );
-      registerControl(ctx, controlled, slot, (s) =>
+      registerControl(ctx, controlled, notifier, slot, (s) =>
         adapter.addSelect(group, s, { ...spec, options }),
       );
       return;
@@ -233,7 +242,7 @@ function mountControl(
 
   const colorInputSlot = createColorSlot(value, color, access, notifier.notify);
   if (colorInputSlot !== null) {
-    registerControl(ctx, controlled, colorInputSlot, (s) =>
+    registerControl(ctx, controlled, notifier, colorInputSlot, (s) =>
       adapter.addColor(group, s, spec),
     );
     return;
@@ -241,7 +250,7 @@ function mountControl(
 
   if (isNumber(value)) {
     const slot = typedSlot(access, isNumber, 0, displayPath, notifier.notify);
-    registerControl(ctx, controlled, slot, (s) =>
+    registerControl(ctx, controlled, notifier, slot, (s) =>
       adapter.addNumber(group, s, { ...spec, min, max, step }),
     );
     return;
@@ -255,7 +264,7 @@ function mountControl(
       displayPath,
       notifier.notify,
     );
-    registerControl(ctx, controlled, slot, (s) =>
+    registerControl(ctx, controlled, notifier, slot, (s) =>
       adapter.addBoolean(group, s, spec),
     );
     return;
@@ -263,7 +272,7 @@ function mountControl(
 
   if (isString(value)) {
     const slot = typedSlot(access, isString, "", displayPath, notifier.notify);
-    registerControl(ctx, controlled, slot, (s) =>
+    registerControl(ctx, controlled, notifier, slot, (s) =>
       adapter.addText(group, s, spec),
     );
     return;
@@ -278,7 +287,7 @@ function mountControl(
     for (const axis of AXES) {
       if (!isNumber(value[axis])) continue;
       const slot = axisSlot(access, axis, notifier.notify);
-      registerControl(ctx, controlled, slot, (s) =>
+      registerControl(ctx, controlled, notifier, slot, (s) =>
         adapter.addNumber(folder.group, s, {
           name: node.labels?.[axis] ?? axis,
           info,

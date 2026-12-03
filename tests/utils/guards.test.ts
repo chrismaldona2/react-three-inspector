@@ -66,7 +66,13 @@ describe("guards", () => {
     );
     expect(isVector({ x: 1 })).toBe(false);
     expect(isVector({ x: 1, y: 2, z: "3" })).toBe(false);
-    expect(isVector({ x: 1, y: 2, w: undefined })).toBe(false);
+  });
+
+  it("isVector treats explicit undefined z/w as absent, matching VectorLike", () => {
+    expect(isVector({ x: 1, y: 2, z: undefined })).toBe(true);
+    expect(isVector({ x: 1, y: 2, w: undefined })).toBe(true);
+    expect(isVector({ x: 1, y: 2, z: undefined, w: undefined })).toBe(true);
+    expect(isVector({ x: 1, y: 2, z: null })).toBe(false);
   });
 
   it("schema node guards", () => {

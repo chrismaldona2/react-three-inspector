@@ -30,6 +30,7 @@ export type Access = {
 export type Notifier = {
   notify(value: unknown): void;
   cancel(): void;
+  pending(): boolean;
 };
 
 /** Checks whether `value` is an object exposing a `.value` field (e.g. a TSL uniform). */
@@ -90,7 +91,7 @@ export function accessOf(resolve: Resolve): Access {
 }
 
 /** @internal Creates a Notifier for a control. */
-export function createNotifier(resolve: Resolve): Notifier {
+export function createNotifier(resolve: Resolve, label?: string): Notifier {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let cancelled = false;
 
@@ -115,7 +116,16 @@ export function createNotifier(resolve: Resolve): Notifier {
       clearTimer();
 
       const delay = resolve()?.debounce ?? 0;
-      if (Number.isFinite(delay) && delay > 0) {
+
+      if (!Number.isFinite(delay) || delay < 0) {
+        warnOnce(
+          `${label ? `"${label}": ` : ""}\`debounce\` must be a non-negative finite number (got ${delay}), ignored.`,
+        );
+        emit(value);
+        return;
+      }
+
+      if (delay > 0) {
         timer = setTimeout(() => {
           timer = null;
           emit(value);
@@ -125,6 +135,7 @@ export function createNotifier(resolve: Resolve): Notifier {
 
       emit(value);
     },
+    pending: () => timer !== null,
     cancel() {
       cancelled = true;
       clearTimer();

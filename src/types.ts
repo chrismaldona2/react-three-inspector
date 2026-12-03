@@ -1,4 +1,4 @@
-import type { Color } from "three";
+import type { Color } from "three/webgpu";
 import type { ParametersGroup } from "three/addons/inspector/tabs/Parameters.js";
 
 /*

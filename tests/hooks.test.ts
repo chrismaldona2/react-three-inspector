@@ -99,6 +99,21 @@ describe("useInspector", () => {
     expect(ensureInspectorMock).not.toHaveBeenCalled();
     expect(warn).not.toHaveBeenCalled();
   });
+
+  it("logs an error when inspector initialization throws", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const boom = new Error("init boom");
+    ensureInspectorMock.mockImplementationOnce(() => {
+      throw boom;
+    });
+
+    renderHook(() => useInspector());
+
+    await waitFor(() => {
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(errorSpy).toHaveBeenCalledWith(expect.any(String), boom);
+  });
 });
 
 describe("useInspectorControls", () => {
@@ -307,5 +322,76 @@ describe("useInspectorControls", () => {
       expect(mountInspectorControlsMock).toHaveBeenCalledTimes(2);
     });
     expect(disposeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("forwards renderer, name, collapsed, and a live schema getter to mount", async () => {
+    const { rerender } = renderHook(
+      ({ speed }: { speed: number }) =>
+        useInspectorControls(
+          "Box",
+          { speed: { value: speed } },
+          { collapsed: true },
+        ),
+      { initialProps: { speed: 1 } },
+    );
+
+    await waitFor(() => {
+      expect(mountInspectorControlsMock).toHaveBeenCalledTimes(1);
+    });
+
+    const [renderer, name, getRoot, options] = mountInspectorControlsMock.mock
+      .calls[0] as [unknown, string, () => unknown, unknown];
+    expect(renderer).toBe(webgpuRenderer);
+    expect(name).toBe("Box");
+    expect(options).toEqual({ collapsed: true });
+
+    expect(getRoot()).toEqual({ speed: { value: 1 } });
+    rerender({ speed: 2 });
+    expect(getRoot()).toEqual({ speed: { value: 2 } });
+  });
+
+  it("logs mount failures and still unmounts cleanly", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const boom = new Error("mount boom");
+    mountInspectorControlsMock.mockImplementationOnce(() => {
+      throw boom;
+    });
+
+    const state = { speed: 1 };
+    const { unmount } = renderHook(() =>
+      useInspectorControls("Box", {
+        speed: { target: state, property: "speed" },
+      }),
+    );
+
+    await waitFor(() => {
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(errorSpy).toHaveBeenCalledWith(expect.any(String), boom);
+
+    expect(() => unmount()).not.toThrow();
+    expect(disposeMock).not.toHaveBeenCalled();
+  });
+
+  it("disposes and remounts when the name changes", async () => {
+    const state = { speed: 1 };
+    const { rerender } = renderHook(
+      ({ name }: { name: string }) =>
+        useInspectorControls(name, {
+          speed: { target: state, property: "speed" },
+        }),
+      { initialProps: { name: "A" } },
+    );
+
+    await waitFor(() => {
+      expect(mountInspectorControlsMock).toHaveBeenCalledTimes(1);
+    });
+
+    rerender({ name: "B" });
+    await waitFor(() => {
+      expect(mountInspectorControlsMock).toHaveBeenCalledTimes(2);
+    });
+    expect(disposeMock).toHaveBeenCalledTimes(1);
+    expect(mountInspectorControlsMock.mock.calls[1][1]).toBe("B");
   });
 });
