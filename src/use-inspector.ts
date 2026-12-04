@@ -1,24 +1,21 @@
 import { useEffect } from "react";
-import { useInspectorEnabled } from "./config";
 import { logError } from "./utils/log";
-import { resolveWebGPURenderer, useRenderer } from "./utils/renderer";
+import { useWebGPURenderer } from "./utils/renderer";
+import { useInspectorEnabled } from "./config";
 
 /** Initializes the inspector for the current R3F renderer when globally enabled. */
 export function useInspector(): void {
-  const renderer = useRenderer();
   const enabled = useInspectorEnabled();
+  const renderer = useWebGPURenderer(enabled);
 
   useEffect(() => {
-    if (!enabled) return;
-
-    const webgpuRenderer = resolveWebGPURenderer(renderer);
-    if (!webgpuRenderer) return;
+    if (!enabled || !renderer) return;
 
     let cancelled = false;
 
     import("./adapter/inspector")
       .then(({ ensureInspector }) => {
-        if (!cancelled) ensureInspector(webgpuRenderer);
+        if (!cancelled) ensureInspector(renderer);
       })
       .catch((error) => {
         if (!cancelled) logError("Failed to initialize inspector:", error);
@@ -27,5 +24,5 @@ export function useInspector(): void {
     return () => {
       cancelled = true;
     };
-  }, [renderer, enabled]);
+  }, [enabled, renderer]);
 }

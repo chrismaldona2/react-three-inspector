@@ -1,5 +1,6 @@
 import { REVISION } from "three/webgpu";
-import type { Group, NumberOptions } from "../types";
+import type { Group } from "../internal-types";
+import type { NumberOptions } from "../types";
 import { isRecord } from "../utils/guards";
 import { PREFIX } from "../utils/log";
 

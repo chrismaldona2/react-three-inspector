@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  isActionNode,
   isChoice,
   isColor,
   isControlledNode,
@@ -89,6 +90,11 @@ describe("guards", () => {
     expect(isControlNode(folder)).toBe(false);
     expect(isControlNode(action)).toBe(false);
     expect(isControlNode(undefined)).toBe(false);
+
+    expect(isActionNode(action)).toBe(true);
+    expect(isActionNode(folder)).toBe(false);
+    expect(isActionNode(targetNode)).toBe(false);
+    expect(isActionNode(undefined)).toBe(false);
 
     expect(isTargetNode(targetNode)).toBe(true);
     expect(isControlledNode(targetNode)).toBe(false);

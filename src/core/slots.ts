@@ -1,4 +1,5 @@
-import type { ControlNode, RgbLike, Slot, TargetControlNode } from "../types";
+import type { Slot } from "../internal-types";
+import type { ControlNode, RgbLike, TargetNode } from "../types";
 import {
   type Axis,
   type UnknownRecord,
@@ -21,10 +22,7 @@ type TargetBinding = {
 export type Resolve = () => ControlNode | null;
 
 /** @internal Read/write handle for a control's underlying value. */
-export type Access = {
-  get(): unknown;
-  set(value: unknown): void;
-};
+export type Access = Slot<unknown>;
 
 /** @internal Handle for triggering or cancelling a control's `onChange`. */
 export type Notifier = {
@@ -39,7 +37,7 @@ function isValueWrapper(value: unknown): value is { value: unknown } {
 }
 
 /** Resolves a target node to the object and property key to read/write. */
-function locate(node: TargetControlNode): TargetBinding | null {
+function locate(node: TargetNode): TargetBinding | null {
   const target = resolveTarget(node.target);
   if (target === null) return null;
 

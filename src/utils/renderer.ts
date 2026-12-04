@@ -2,32 +2,28 @@ import { useThree } from "@react-three/fiber";
 import type { WebGPURenderer } from "three/webgpu";
 import { isWebGPURenderer } from "./guards";
 import { warnOnce } from "./log";
+import { useEffect } from "react";
 
 type RendererState = {
   readonly renderer?: unknown;
   readonly gl?: unknown;
 };
 
-/** Reads the active renderer from R3F state (supports both v10 `renderer` and v9 `gl`). */
-export function useRenderer(): unknown {
-  return useThree((state) => {
+/** @internal Returns the active R3F `WebGPURenderer`, or `null`. Warns once when `warn` is true and an unsupported renderer is present. */
+export function useWebGPURenderer(warn: boolean): WebGPURenderer | null {
+  const renderer = useThree((state) => {
     const { renderer, gl } = state as unknown as RendererState;
     return renderer ?? gl;
   });
-}
+  const webgpu = isWebGPURenderer(renderer) ? renderer : null;
 
-/** Validates a renderer as `WebGPURenderer`, warning once if an unsupported renderer is passed. */
-export function resolveWebGPURenderer(
-  renderer: unknown,
-): WebGPURenderer | null {
-  if (renderer == null) return null;
+  useEffect(() => {
+    if (warn && renderer != null && webgpu === null) {
+      warnOnce(
+        "Three.js Inspector requires WebGPURenderer (WebGPU or WebGL 2 backend).",
+      );
+    }
+  }, [warn, renderer, webgpu]);
 
-  if (!isWebGPURenderer(renderer)) {
-    warnOnce(
-      "Three.js Inspector requires WebGPURenderer (WebGPU or WebGL 2 backend).",
-    );
-    return null;
-  }
-
-  return renderer;
+  return webgpu;
 }

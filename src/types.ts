@@ -1,12 +1,9 @@
-import type { Color } from "three/webgpu";
-import type { ParametersGroup } from "three/addons/inspector/tabs/Parameters.js";
-
 /*
  * Value & Target Helpers
  */
 
-export type RefLike<T> = { readonly current: T | null };
-export type Unwrap<T> = NonNullable<T extends RefLike<infer U> ? U : T>;
+type RefLike<T> = { readonly current: T | null };
+type Unwrap<T> = NonNullable<T extends RefLike<infer U> ? U : T>;
 
 export type RgbLike = {
   r: number;
@@ -22,30 +19,31 @@ export type VectorLike = {
   readonly isQuaternion?: never;
 };
 
-export type ControlledValue = number | boolean | string;
-type ColorLike = Color | RgbLike;
-type DirectValue = ColorLike | VectorLike;
+type ControlledValue = number | boolean | string;
+type DirectValue = RgbLike | VectorLike;
 type Editable = ControlledValue | DirectValue;
 
+/** Extracts an editable value from a .value wrapper (e.g. a TSL uniform). */
 type Wrapped<P> = P extends { value: infer U }
   ? U extends Editable
     ? U
     : never
   : never;
 
-export type ValueOf<P> = [Wrapped<P>] extends [never]
+type ValueOf<P> = [Wrapped<P>] extends [never]
   ? P extends Editable
     ? P
     : never
   : Wrapped<P>;
 
+/** Resolves a directly editable value from a target or .value wrapper. */
 type SelfValue<P> = [Wrapped<P>] extends [never]
   ? P extends DirectValue
     ? P
     : never
   : Wrapped<P>;
 
-export type EditableKeys<T> = {
+type EditableKeys<T> = {
   [K in keyof T]-?: [ValueOf<T[K]>] extends [never] ? never : K;
 }[keyof T];
 
@@ -65,7 +63,7 @@ export type NumberOptions = {
 
 /** Options for configuring a folder in the inspector. */
 export type FolderOptions = {
-  /** Whether the folder starts collapsed. */
+  /** Starts the folder collapsed. Applied only when the folder is first created. */
   readonly collapsed?: boolean;
 };
 
@@ -78,6 +76,7 @@ export type InspectorControlsOptions = FolderOptions & {
   readonly deps?: readonly unknown[];
 };
 
+/** Runtime configuration shared by all control kinds. `SchemaOf` narrows these via `Config<V>`. */
 export type ControlConfig = NumberOptions & {
   readonly onChange?: (value: unknown) => void;
   readonly labels?: AxisLabels;
@@ -88,19 +87,19 @@ export type ControlConfig = NumberOptions & {
   readonly debounce?: number;
 };
 
-export type TargetControlNode = ControlConfig & {
+export type TargetNode = ControlConfig & {
   readonly target: unknown;
   readonly property?: string;
   readonly value?: never;
 };
 
-export type ControlledControlNode = ControlConfig & {
+export type ControlledNode = ControlConfig & {
   readonly value: ControlledValue;
   readonly target?: never;
   readonly property?: never;
 };
 
-export type ControlNode = TargetControlNode | ControlledControlNode;
+export type ControlNode = TargetNode | ControlledNode;
 
 export type FolderNode = {
   readonly isFolder: true;
@@ -108,7 +107,9 @@ export type FolderNode = {
   readonly options?: FolderOptions;
 };
 
-export type SchemaNode = ControlNode | FolderNode | (() => void);
+export type ActionNode = () => void;
+
+export type SchemaNode = ControlNode | FolderNode | ActionNode;
 
 export type Schema = Readonly<Record<string, SchemaNode>>;
 
@@ -116,9 +117,10 @@ export type Schema = Readonly<Record<string, SchemaNode>>;
  * Type-Level Schema Inference
  */
 
+/** Exposes an option type `X` only when `V` overlaps the supported value types `U`. */
 type Opt<V, U, X> = [Extract<V, U>] extends [never] ? never : X;
 
-// Type-checked mirror of ControlConfig that restricts options to compatible value types
+/** Type-checked mirror of `ControlConfig` that restricts options to compatible value types. */
 type Config<V> = {
   readonly min?: Opt<V, number | VectorLike, number>;
   readonly max?: Opt<V, number | VectorLike, number>;
@@ -163,6 +165,7 @@ type Widen<T> = T extends number
 
 type PropertyValue<U, K> = [K] extends [keyof U] ? ValueOf<U[K]> : Editable;
 
+/** Resolves the value type used to type-check a schema entry's options and `onChange`. */
 type ResolveValue<T, P> = T extends ControlledValue
   ? Widen<T>
   : IsOmittedKey<T, P> extends true
@@ -171,6 +174,7 @@ type ResolveValue<T, P> = T extends ControlledValue
       : SelfValue<Unwrap<T>>
     : PropertyValue<Unwrap<T>, DefinedKey<P>>;
 
+/** Enforces valid `target`/`property`/`value` combinations per entry. */
 type ControlConstraints<T> = T extends ControlledValue
   ? { readonly target?: never; readonly property?: never }
   : [SelfValue<Unwrap<T>>] extends [never]
@@ -183,39 +187,10 @@ type SchemaEntry<T, P> =
       readonly value?: T & ControlledValue;
     } & NoInfer<Config<ResolveValue<T, P>>> &
       NoInfer<ControlConstraints<T>>)
-  | (unknown extends NoInfer<T> ? FolderNode | (() => void) : never);
-
-export type PropertyKeyMap = Readonly<Record<string, PropertyKey>>;
+  | (unknown extends NoInfer<T> ? FolderNode | ActionNode : never);
 
 export type SchemaOf<T extends Record<string, unknown>, P extends object> = {
   readonly [K in keyof T]: SchemaEntry<T[K], K extends keyof P ? P[K] : never>;
 } & {
   readonly [K in keyof P]?: { readonly property?: P[K] | (string & {}) };
-};
-
-/*
- * Internal Adapter & Mount Types
- */
-
-export type Group = ParametersGroup;
-export type Dispose = () => void;
-
-export type Slot<T> = {
-  get(): T;
-  set(value: T): void;
-};
-
-export type ControlSpec = {
-  readonly name: string;
-  readonly info?: string;
-};
-
-export type ControlHandle<T> = {
-  readonly push: (value: T) => void;
-  readonly dispose: Dispose;
-};
-
-export type MountedControls = {
-  readonly sync: () => void;
-  readonly dispose: Dispose;
 };

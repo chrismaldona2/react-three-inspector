@@ -1,46 +1,57 @@
 import type { Color, WebGPURenderer } from "three/webgpu";
 import type {
-  ControlledControlNode,
+  TargetNode,
+  ControlledNode,
   ControlNode,
   FolderNode,
   RgbLike,
   SchemaNode,
-  TargetControlNode,
   VectorLike,
+  ActionNode,
 } from "../types";
 
+/** @internal */
 export type UnknownRecord = Record<string, unknown>;
 
+/** @internal */
 export const AXES = ["x", "y", "z", "w"] as const;
+
+/** @internal */
 export type Axis = (typeof AXES)[number];
 
 const HEX_COLOR_RE = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
 
+/** @internal */
 export function isRecord(value: unknown): value is UnknownRecord {
   return typeof value === "object" && value !== null;
 }
 
+/** @internal */
 export function isNumber(value: unknown): value is number {
   return typeof value === "number";
 }
 
+/** @internal */
 export function isBoolean(value: unknown): value is boolean {
   return typeof value === "boolean";
 }
 
+/** @internal */
 export function isString(value: unknown): value is string {
   return typeof value === "string";
 }
 
-/** Checks whether `value` is a valid select option value. */
+/** @internal Checks whether `value` is a valid select option value. */
 export function isChoice(value: unknown): value is string | number | boolean {
   return isString(value) || isNumber(value) || isBoolean(value);
 }
 
+/** @internal */
 export function isColor(value: unknown): value is Color {
   return isRecord(value) && value.isColor === true;
 }
 
+/** @internal */
 export function isRgb(value: unknown): value is RgbLike {
   // THREE.Color instances excluded
   return (
@@ -52,10 +63,12 @@ export function isRgb(value: unknown): value is RgbLike {
   );
 }
 
+/** @internal */
 export function isHexColorString(value: unknown): value is string {
   return isString(value) && HEX_COLOR_RE.test(value);
 }
 
+/** @internal */
 export function isVector(value: unknown): value is VectorLike {
   // Quaternions excluded (tweaking quaternions axes independently breaks unit-length rotations)
   return (
@@ -68,28 +81,34 @@ export function isVector(value: unknown): value is VectorLike {
   );
 }
 
+/** @internal */
+export function isActionNode(node: SchemaNode | undefined): node is ActionNode {
+  return typeof node === "function";
+}
+
+/** @internal */
 export function isFolderNode(node: SchemaNode | undefined): node is FolderNode {
   return node !== undefined && "isFolder" in node && node.isFolder === true;
 }
 
+/** @internal */
 export function isControlNode(
   node: SchemaNode | undefined,
 ): node is ControlNode {
-  return (
-    node !== undefined && typeof node !== "function" && !isFolderNode(node)
-  );
+  return node !== undefined && !isActionNode(node) && !isFolderNode(node);
 }
 
-export function isControlledNode(
-  node: ControlNode,
-): node is ControlledControlNode {
+/** @internal */
+export function isControlledNode(node: ControlNode): node is ControlledNode {
   return !("target" in node);
 }
 
-export function isTargetNode(node: ControlNode): node is TargetControlNode {
+/** @internal */
+export function isTargetNode(node: ControlNode): node is TargetNode {
   return "target" in node;
 }
 
+/** @internal */
 export function isWebGPURenderer(value: unknown): value is WebGPURenderer {
   return isRecord(value) && value.isWebGPURenderer === true;
 }

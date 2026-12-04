@@ -4,7 +4,7 @@ import {
   applyNumberLimits,
   assertRuntimeGroup,
 } from "../../src/adapter/internals";
-import type { Group } from "../../src/types";
+import type { Group } from "../../src/internal-types";
 
 describe("versioned internal errors", () => {
   it.each([

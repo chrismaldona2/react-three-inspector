@@ -31,7 +31,7 @@ function tokenOf(value: unknown): string {
 }
 
 /** @internal Builds a stable string key for a dependency array. */
-export function depsKey(deps: readonly unknown[]): string {
-  if (deps.length === 0) return "";
+export function depsKey(deps?: readonly unknown[]): string {
+  if (!deps || deps.length === 0) return "";
   return JSON.stringify(deps.map(tokenOf));
 }

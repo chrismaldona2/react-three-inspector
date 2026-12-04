@@ -4,17 +4,21 @@ import {
   mountControls,
   mountInspectorControls,
 } from "../../src/core/mount";
+import type { Schema } from "../../src/types";
 import type {
   ControlHandle,
   ControlSpec,
   Group,
-  Schema,
   Slot,
-} from "../../src/types";
+} from "../../src/internal-types";
 import type { Inspector } from "three/addons/inspector/Inspector.js";
 import { Parameters } from "three/addons/inspector/tabs/Parameters.js";
 import type { WebGPURenderer } from "three/webgpu";
 import { assertRuntimeGroup } from "../../src/adapter/internals";
+
+function fakeGroup(): Group {
+  return {} as Group;
+}
 
 type FakeControl = {
   kind: string;
@@ -59,7 +63,7 @@ function createFakeAdapter() {
       const folder = { name, options, disposed: false };
       folders.push(folder);
       return {
-        group: {} as Group,
+        group: fakeGroup(),
         dispose: () => {
           folder.disposed = true;
         },
@@ -141,7 +145,7 @@ describe("mountControls", () => {
       },
     };
 
-    const mounted = mountControls(adapter, {} as Group, () => schema, "Root");
+    const mounted = mountControls(adapter, fakeGroup(), () => schema, "Root");
 
     expect(controls.map((c) => [c.name, c.kind])).toEqual([
       ["mode", "select"],
@@ -173,7 +177,7 @@ describe("mountControls", () => {
       count = next as number;
     });
 
-    const mounted = mountControls(adapter, {} as Group, () => ({
+    const mounted = mountControls(adapter, fakeGroup(), () => ({
       count: { value: count, onChange },
     }));
 
@@ -213,7 +217,7 @@ describe("mountControls", () => {
 
     const state = { a: 1, b: 2 };
     expect(() =>
-      mountControls(adapter, {} as Group, () => ({
+      mountControls(adapter, fakeGroup(), () => ({
         a: { target: state, property: "a" },
         b: { target: state, property: "b" },
       })),
@@ -230,7 +234,7 @@ describe("mountControls", () => {
 
     mountControls(
       adapter,
-      {} as Group,
+      fakeGroup(),
       () => ({
         nullRef: { target: { current: null }, property: "x" },
         missingProp: { target, property: "doesNotExist" },
@@ -251,7 +255,7 @@ describe("mountControls", () => {
       count = next as number;
     });
 
-    const mounted = mountControls(adapter, {} as Group, () => ({
+    const mounted = mountControls(adapter, fakeGroup(), () => ({
       count: { value: count, debounce: 100, onChange },
     }));
     const ctrl = controls[0];
@@ -288,7 +292,7 @@ describe("mountControls", () => {
     try {
       const onRun = vi.fn();
       let schema: Schema = { polluted: onRun };
-      const mounted = mountControls(adapter, {} as Group, () => schema);
+      const mounted = mountControls(adapter, fakeGroup(), () => schema);
 
       schema = {};
       controls.find((c) => c.name === "polluted")?.action?.();
@@ -314,7 +318,7 @@ describe("mountControls", () => {
 
     const state = { a: 1, b: 2, c: 3 };
     expect(() =>
-      mountControls(adapter, {} as Group, () => ({
+      mountControls(adapter, fakeGroup(), () => ({
         a: { target: state, property: "a" },
         nested: {
           isFolder: true,
@@ -341,7 +345,7 @@ describe("mountControls", () => {
     });
 
     const state = { a: 1 };
-    const mounted = mountControls(adapter, {} as Group, () => ({
+    const mounted = mountControls(adapter, fakeGroup(), () => ({
       a: { target: state, property: "a" },
     }));
 
@@ -356,7 +360,7 @@ describe("mountControls", () => {
 
     const mounted = mountControls(
       adapter,
-      {} as Group,
+      fakeGroup(),
       () => ({ readOnly: { value: 1 } }),
       "EdgeCases",
     );
@@ -373,7 +377,7 @@ describe("mountControls", () => {
     const { adapter, controls } = createFakeAdapter();
     const state = { vec: { x: 1, y: 2 } };
 
-    const mounted = mountControls(adapter, {} as Group, () => ({
+    const mounted = mountControls(adapter, fakeGroup(), () => ({
       badOptions: { target: state, property: "vec", options: ["a", "b"] },
     }));
 
@@ -393,7 +397,7 @@ describe("mountControls", () => {
     const { adapter, controls } = createFakeAdapter();
     const state = { hex: "#ff0000" };
 
-    const mounted = mountControls(adapter, {} as Group, () => ({
+    const mounted = mountControls(adapter, fakeGroup(), () => ({
       hex: { target: state, property: "hex", color },
     }));
 
@@ -405,7 +409,7 @@ describe("mountControls", () => {
     const { adapter, controls } = createFakeAdapter();
     const state = { pos: { x: 1, y: 2, z: undefined, w: undefined } };
 
-    const mounted = mountControls(adapter, {} as Group, () => ({
+    const mounted = mountControls(adapter, fakeGroup(), () => ({
       pos: { target: state, property: "pos" },
     }));
 
@@ -417,7 +421,7 @@ describe("mountControls", () => {
     const { adapter, controls } = createFakeAdapter();
     const state = { speed: 1 };
 
-    const mounted = mountControls(adapter, {} as Group, () => ({
+    const mounted = mountControls(adapter, fakeGroup(), () => ({
       speed: { target: state, property: "speed" },
     }));
 
@@ -440,7 +444,7 @@ describe("mountControls", () => {
       run: firstAction,
     };
 
-    const mounted = mountControls(adapter, {} as Group, () => schema);
+    const mounted = mountControls(adapter, fakeGroup(), () => schema);
 
     // Swap callbacks on a later render without remounting
     schema = {
@@ -464,7 +468,7 @@ describe("mountControls", () => {
     const { adapter, controls } = createFakeAdapter();
     const onChange = vi.fn();
 
-    const mounted = mountControls(adapter, {} as Group, () => ({
+    const mounted = mountControls(adapter, fakeGroup(), () => ({
       count: { value: 1, debounce: 100, onChange },
     }));
 
@@ -479,7 +483,7 @@ describe("mountControls", () => {
     const { adapter, controls } = createFakeAdapter();
     let target = { speed: 1 };
 
-    const mounted = mountControls(adapter, {} as Group, () => ({
+    const mounted = mountControls(adapter, fakeGroup(), () => ({
       speed: { target, property: "speed" },
     }));
     const slot = controls[0].slot!;

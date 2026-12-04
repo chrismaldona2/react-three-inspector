@@ -10,13 +10,13 @@ import type {
   ControlHandle,
   ControlSpec,
   Dispose,
-  FolderOptions,
   Group,
-  NumberOptions,
   Slot,
-} from "../types";
+} from "../internal-types";
+import type { FolderOptions, NumberOptions } from "../types";
 import { isRecord } from "../utils/guards";
-import { createError, logError, warnOnce } from "../utils/log";
+import { createError, warnOnce } from "../utils/log";
+import { once, withRollback } from "../utils/lifecycle";
 
 type Shared<T> = {
   readonly value: T;
@@ -52,17 +52,7 @@ const STOP_PROPAGATION_EVENTS = [
 ] as const;
 const stopPropagation = (event: Event) => event.stopPropagation();
 
-/** Wraps a disposer so it only runs once. */
-function once(fn: Dispose): Dispose {
-  let done = false;
-  return () => {
-    if (done) return;
-    done = true;
-    fn();
-  };
-}
-
-/** Gets or creates a shared entry and returns it with a `dispose` callback. */
+/** Returns a shared entry, destroying it once all callers dispose. */
 function acquireShared<K, V>(
   map: Map<K, Shared<V>>,
   key: K,
@@ -208,43 +198,39 @@ export class InspectorAdapter {
     const { min, max, step } = sanitizeNumberOptions(spec);
     const isSlider = min !== undefined && max !== undefined;
 
-    // Assigned once mountEditor returns so guardedSlot can update the editor
-    let push: (value: number) => void = () => {};
-
-    const guardedSlot: Slot<number> = {
-      get: () => slot.get(),
-      set: (value) => {
-        // Cleared unbounded inputs return -Infinity (or NaN), so revert to the last valid value
-        if (!Number.isFinite(value)) {
-          push(slot.get());
-          return;
-        }
-
-        // Setting min without max breaks Three.js dragging, so clamp min-only inputs here
-        if (!isSlider && min !== undefined && value < min) {
-          slot.set(min);
-          push(min);
-          return;
-        }
-
-        slot.set(value);
-      },
-    };
-    const handle = this.mountEditor(
+    return this.mountEditor(
       group,
-      guardedSlot,
+      slot,
       spec,
       (proxy) => {
         if (isSlider) return group.add(proxy, "val", min, max, step);
         return group.add(proxy, "val");
       },
-      (editor) => {
-        if (!isSlider) applyNumberLimits(editor, { max, step });
+      {
+        setup: (editor) => {
+          if (!isSlider) applyNumberLimits(editor, { max, step });
+        },
+        wrapSlot: (inner, push) => ({
+          get: () => inner.get(),
+          set: (value) => {
+            // Cleared unbounded inputs return -Infinity (or NaN), so revert to the last valid value
+            if (!Number.isFinite(value)) {
+              push(inner.get());
+              return;
+            }
+
+            // Setting min without max breaks Three.js dragging, so clamp min-only inputs here
+            if (!isSlider && min !== undefined && value < min) {
+              inner.set(min);
+              push(min);
+              return;
+            }
+
+            inner.set(value);
+          },
+        }),
       },
     );
-
-    push = handle.push;
-    return handle;
   }
 
   /** Adds a checkbox control. */
@@ -301,13 +287,13 @@ export class InspectorAdapter {
     return once(() => removeEditor(group, editor));
   }
 
-  /** Closes the group if `options.collapsed` is true and returns it. */
+  /** Applies initial folder options to a newly created group. */
   private applyFolderOptions(group: Group, options?: FolderOptions): Group {
     if (options?.collapsed) group.close();
     return group;
   }
 
-  /** Labels and configures a new editor, rolling it back if setup throws. */
+  /** Configures a new editor, rolling it back if setup throws. */
   private configureEditor<T>(
     group: Group,
     createdEditor: unknown,
@@ -322,47 +308,35 @@ export class InspectorAdapter {
 
     const editor = createdEditor as Editor<T>;
 
-    try {
-      editor.name(spec.name);
-      if (spec.info !== undefined) editor.info(spec.info);
-      setup?.(editor);
-    } catch (error) {
-      try {
-        removeEditor(group, editor);
-      } catch (cleanupError) {
-        logError("Cleanup failed after editor setup error:", cleanupError);
-      }
-      throw error;
-    }
-
-    return editor;
+    return withRollback(
+      () => {
+        editor.name(spec.name);
+        if (spec.info !== undefined) editor.info(spec.info);
+        setup?.(editor);
+        return editor;
+      },
+      () => removeEditor(group, editor),
+      "editor setup error",
+    );
   }
 
-  /** Binds a Slot to a Three.js editor via a proxy and returns a ControlHandle. */
+  /** Binds a slot to a Three.js editor. */
   private mountEditor<T>(
     group: Group,
     slot: Slot<T>,
     spec: ControlSpec,
     create: (proxy: { val: T }) => unknown,
-    setup?: (editor: Editor<T>) => void,
+    options?: {
+      setup?: (editor: Editor<T>) => void;
+      wrapSlot?: (slot: Slot<T>, push: (value: T) => void) => Slot<T>;
+    },
   ): ControlHandle<T> {
     // Prevents push() from re-entering slot.set() when Three.js fires its change handler
     let syncing = false;
-
-    const proxy = {
-      get val() {
-        return slot.get();
-      },
-      set val(value: T) {
-        if (syncing) return;
-        slot.set(value);
-      },
-    };
-
-    const editor = this.configureEditor(group, create(proxy), spec, setup);
+    let editor: Editor<T> | null = null;
 
     const push = (value: T) => {
-      if (Object.is(editor.getValue(), value)) return;
+      if (editor === null || Object.is(editor.getValue(), value)) return;
       syncing = true;
 
       try {
@@ -372,9 +346,29 @@ export class InspectorAdapter {
       }
     };
 
+    const activeSlot = options?.wrapSlot ? options.wrapSlot(slot, push) : slot;
+
+    const proxy = {
+      get val() {
+        return activeSlot.get();
+      },
+      set val(value: T) {
+        if (syncing) return;
+        activeSlot.set(value);
+      },
+    };
+
+    const created = this.configureEditor(
+      group,
+      create(proxy),
+      spec,
+      options?.setup,
+    );
+    editor = created;
+
     return {
       push,
-      dispose: once(() => removeEditor(group, editor)),
+      dispose: once(() => removeEditor(group, created)),
     };
   }
 }

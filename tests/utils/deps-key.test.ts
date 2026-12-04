@@ -4,6 +4,7 @@ import { depsKey } from "../../src/utils/deps-key";
 describe("depsKey", () => {
   it("returns empty string for empty deps", () => {
     expect(depsKey([])).toBe("");
+    expect(depsKey(undefined)).toBe("");
   });
 
   it("distinguishes primitives and edge values", () => {

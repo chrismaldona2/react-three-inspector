@@ -2,17 +2,22 @@ import type { WebGPURenderer } from "three/webgpu";
 import { InspectorAdapter } from "../adapter/inspector";
 import type {
   ControlHandle,
-  ControlNode,
+  ControlSpec,
   Dispose,
-  FolderOptions,
   Group,
   MountedControls,
+  Slot,
+} from "../internal-types";
+import type {
+  ControlNode,
+  FolderOptions,
   Schema,
   SchemaNode,
-  Slot,
+  VectorLike,
 } from "../types";
 import {
   AXES,
+  isActionNode,
   isBoolean,
   isChoice,
   isColor,
@@ -26,7 +31,7 @@ import {
   isTargetNode,
   isVector,
 } from "../utils/guards";
-import { logError, warnOnce } from "../utils/log";
+import { warnOnce } from "../utils/log";
 import {
   type Access,
   type Notifier,
@@ -41,6 +46,7 @@ import {
   rgbSlot,
   typedSlot,
 } from "./slots";
+import { disposeAll, once, withRollback } from "../utils/lifecycle";
 
 type Sync = () => void;
 
@@ -62,6 +68,17 @@ type MountContext = {
   readonly rootName?: string;
   readonly disposers: Dispose[];
   readonly syncers: Sync[];
+};
+
+type ControlBindings = {
+  readonly ctx: MountContext;
+  readonly group: Group;
+  readonly node: ControlNode;
+  readonly access: Access;
+  readonly notifier: Notifier;
+  readonly controlled: boolean;
+  readonly spec: ControlSpec;
+  readonly displayPath: string;
 };
 
 /** Formats a schema path for warnings, prefixed with the root group name if present. */
@@ -100,29 +117,6 @@ function controlAt(
 ): ControlNode | null {
   const node = findNode(getRoot(), path);
   return isControlNode(node) ? node : null;
-}
-
-/** Runs all disposers in reverse order and clears the array. */
-function disposeAll(disposers: Dispose[]): void {
-  let firstError: unknown;
-  let hasError = false;
-
-  // Run in reverse so child controls and subfolders are removed before parent groups
-  for (let i = disposers.length - 1; i >= 0; i--) {
-    try {
-      disposers[i]();
-    } catch (error) {
-      if (!hasError) {
-        firstError = error;
-        hasError = true;
-      } else {
-        logError("Additional cleanup error:", error);
-      }
-    }
-  }
-
-  disposers.length = 0;
-  if (hasError) throw firstError;
 }
 
 /** Picks a color slot for supported color values, or returns null if the value isn't a color. */
@@ -181,6 +175,43 @@ function registerControl<T>(
   });
 }
 
+/** Mounts a `typedSlot`-backed control (select, number, boolean, or text). */
+function mountTyped<T>(
+  bindings: ControlBindings,
+  guard: (value: unknown) => value is T,
+  fallback: T,
+  create: (slot: Slot<T>) => ControlHandle<T>,
+): void {
+  const { ctx, access, notifier, controlled, displayPath } = bindings;
+  const slot = typedSlot(access, guard, fallback, displayPath, notifier.notify);
+  registerControl(ctx, controlled, notifier, slot, create);
+}
+
+/** Mounts a vector control as a subfolder with one numeric control per defined axis. */
+function mountVector(bindings: ControlBindings, value: VectorLike): void {
+  const { ctx, group, node, access, notifier, controlled, spec } = bindings;
+  const { min, max, step } = node;
+
+  const folder = ctx.adapter.acquireFolder(group, spec.name, {
+    collapsed: node.collapsed,
+  });
+  ctx.disposers.push(folder.dispose);
+
+  for (const axis of AXES) {
+    if (!isNumber(value[axis])) continue;
+    const slot = axisSlot(access, axis, notifier.notify);
+    registerControl(ctx, controlled, notifier, slot, (s) =>
+      ctx.adapter.addNumber(folder.group, s, {
+        name: node.labels?.[axis] ?? axis,
+        info: spec.info,
+        min,
+        max,
+        step,
+      }),
+    );
+  }
+}
+
 /** Resolves a control's value, picks the matching editor, and registers it in `group`. */
 function mountControl(
   ctx: MountContext,
@@ -189,7 +220,6 @@ function mountControl(
   displayPath: string,
   resolve: Resolve,
 ): void {
-  const { adapter, disposers } = ctx;
   const node = resolve();
   if (node === null) return;
 
@@ -215,21 +245,25 @@ function mountControl(
   }
 
   const notifier = createNotifier(resolve, displayPath);
-  disposers.push(notifier.cancel);
+  ctx.disposers.push(notifier.cancel);
 
   const { min, max, step, info, options, color } = node;
-  const spec = { name: label, info };
+  const spec: ControlSpec = { name: label, info };
+  const bindings: ControlBindings = {
+    ctx,
+    group,
+    node,
+    access,
+    notifier,
+    controlled,
+    spec,
+    displayPath,
+  };
+  const { adapter } = ctx;
 
   if (options !== undefined) {
     if (isChoice(value)) {
-      const slot = typedSlot(
-        access,
-        isChoice,
-        value,
-        displayPath,
-        notifier.notify,
-      );
-      registerControl(ctx, controlled, notifier, slot, (s) =>
+      mountTyped(bindings, isChoice, value, (s) =>
         adapter.addSelect(group, s, { ...spec, options }),
       );
       return;
@@ -249,54 +283,26 @@ function mountControl(
   }
 
   if (isNumber(value)) {
-    const slot = typedSlot(access, isNumber, 0, displayPath, notifier.notify);
-    registerControl(ctx, controlled, notifier, slot, (s) =>
+    mountTyped(bindings, isNumber, 0, (s) =>
       adapter.addNumber(group, s, { ...spec, min, max, step }),
     );
     return;
   }
 
   if (isBoolean(value)) {
-    const slot = typedSlot(
-      access,
-      isBoolean,
-      false,
-      displayPath,
-      notifier.notify,
-    );
-    registerControl(ctx, controlled, notifier, slot, (s) =>
+    mountTyped(bindings, isBoolean, false, (s) =>
       adapter.addBoolean(group, s, spec),
     );
     return;
   }
 
   if (isString(value)) {
-    const slot = typedSlot(access, isString, "", displayPath, notifier.notify);
-    registerControl(ctx, controlled, notifier, slot, (s) =>
-      adapter.addText(group, s, spec),
-    );
+    mountTyped(bindings, isString, "", (s) => adapter.addText(group, s, spec));
     return;
   }
 
   if (isVector(value)) {
-    const folder = adapter.acquireFolder(group, label, {
-      collapsed: node.collapsed,
-    });
-    disposers.push(folder.dispose);
-
-    for (const axis of AXES) {
-      if (!isNumber(value[axis])) continue;
-      const slot = axisSlot(access, axis, notifier.notify);
-      registerControl(ctx, controlled, notifier, slot, (s) =>
-        adapter.addNumber(folder.group, s, {
-          name: node.labels?.[axis] ?? axis,
-          info,
-          min,
-          max,
-          step,
-        }),
-      );
-    }
+    mountVector(bindings, value);
     return;
   }
 
@@ -315,11 +321,11 @@ function mountSchema(
   for (const [key, node] of Object.entries(schema)) {
     const nodePath = [...path, key];
 
-    if (typeof node === "function") {
+    if (isActionNode(node)) {
       // Look up the latest callback on each click so actions never run stale closures
       const run = () => {
         const latest = findNode(ctx.getRoot(), nodePath);
-        if (typeof latest === "function") latest();
+        if (isActionNode(latest)) latest();
       };
       ctx.disposers.push(ctx.adapter.addAction(group, run, { name: key }));
       continue;
@@ -360,27 +366,19 @@ export function mountControls(
     disposers: [],
     syncers: [],
   };
-  let disposed = false;
 
-  try {
-    mountSchema(ctx, group, getRoot(), []);
-  } catch (error) {
-    try {
-      disposeAll(ctx.disposers);
-    } catch (cleanupError) {
-      logError("Cleanup failed after mount error:", cleanupError);
-    }
-    throw error;
-  }
+  withRollback(
+    () => mountSchema(ctx, group, getRoot(), []),
+    () => disposeAll(ctx.disposers),
+    "mount error",
+  );
 
   return {
     sync() {
-      if (disposed) return;
       for (const run of ctx.syncers) run();
     },
     dispose() {
-      if (disposed) return;
-      disposed = true;
+      // Both arrays end up empty, so repeated dispose() and later sync() are no-ops
       ctx.syncers.length = 0;
       disposeAll(ctx.disposers);
     },
@@ -397,27 +395,15 @@ export function mountInspectorControls(
   const adapter = InspectorAdapter.forRenderer(renderer);
   const root = adapter.acquireRoot(name, options);
 
-  let controls: MountedControls;
-  try {
-    controls = mountControls(adapter, root.group, getRoot, name);
-  } catch (error) {
-    try {
-      root.dispose();
-    } catch (cleanupError) {
-      logError("Cleanup failed after mount error:", cleanupError);
-    }
-    throw error;
-  }
-
-  let disposed = false;
+  const controls = withRollback(
+    () => mountControls(adapter, root.group, getRoot, name),
+    () => root.dispose(),
+    "mount error",
+  );
 
   return {
     sync: controls.sync,
-    dispose() {
-      if (disposed) return;
-      disposed = true;
-      // disposeAll runs in reverse, so controls are disposed before the root group
-      disposeAll([root.dispose, controls.dispose]);
-    },
+    // disposeAll runs in reverse, so controls are disposed before the root group
+    dispose: once(() => disposeAll([root.dispose, controls.dispose])),
   };
 }

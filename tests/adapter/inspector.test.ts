@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Inspector } from "three/addons/inspector/Inspector.js";
-import { Parameters } from "three/addons/inspector/tabs/Parameters.js";
+import type { WebGPURenderer } from "three/webgpu";
 import { ensureInspector, InspectorAdapter } from "../../src/adapter/inspector";
 import { assertRuntimeGroup } from "../../src/adapter/internals";
-import type { Slot } from "../../src/types";
-import type { WebGPURenderer } from "three/webgpu";
+import type { Slot, Group } from "../../src/internal-types";
+import { Parameters } from "three/examples/jsm/inspector/tabs/Parameters.js";
 
 function createTestAdapter() {
   const tab = new Parameters({} as string);
@@ -16,6 +16,13 @@ function createTestAdapter() {
     tab,
     adapter: InspectorAdapter.forInspector(fakeInspector),
   };
+}
+
+function getInput(group: Group): HTMLInputElement {
+  assertRuntimeGroup(group);
+  const input = group.paramList.domElement.querySelector("input");
+  expect(input).toBeInstanceOf(HTMLInputElement);
+  return input as HTMLInputElement;
 }
 
 describe("InspectorAdapter", () => {
@@ -100,22 +107,21 @@ describe("InspectorAdapter", () => {
     });
 
     assertRuntimeGroup(root.group);
-    const input = root.group.paramList.domElement.querySelector("input");
-    expect(input).toBeInstanceOf(HTMLInputElement);
+    const input = getInput(root.group);
 
     // Value below min should clamp to 0
-    input!.value = "-10";
-    input!.dispatchEvent(new Event("change"));
+    input.value = "-10";
+    input.dispatchEvent(new Event("change"));
     expect(current).toBe(0);
-    expect(input!.value).toBe("0");
+    expect(input.value).toBe("0");
 
     // Empty or non finite inputs should revert to the last valid value
     current = 7;
     handle.push(7);
-    input!.value = "";
-    input!.dispatchEvent(new Event("change"));
+    input.value = "";
+    input.dispatchEvent(new Event("change"));
     expect(current).toBe(7);
-    expect(input!.value).toBe("7");
+    expect(input.value).toBe("7");
 
     handle.dispose();
     root.dispose();
@@ -183,16 +189,15 @@ describe("InspectorAdapter", () => {
     });
 
     assertRuntimeGroup(root.group);
-    const input = root.group.paramList.domElement.querySelector("input");
-    expect(input).toBeInstanceOf(HTMLInputElement);
-    expect(input!.max).toBe("10");
+    const input = getInput(root.group);
+    expect(input.max).toBe("10");
 
-    input!.value = "20";
-    input!.dispatchEvent(new Event("change"));
+    input.value = "20";
+    input.dispatchEvent(new Event("change"));
     expect(set).toHaveBeenCalledTimes(1);
     expect(set).toHaveBeenCalledWith(10);
     expect(current).toBe(10);
-    expect(input!.value).toBe("10");
+    expect(input.value).toBe("10");
 
     handle.dispose();
     root.dispose();
@@ -213,7 +218,7 @@ describe("addNumber option sanitizing", () => {
     adapter.addNumber(root.group, slot, { name: "n", ...limits });
 
     assertRuntimeGroup(root.group);
-    const input = root.group.paramList.domElement.querySelector("input")!;
+    const input = getInput(root.group);
     return { warn, input, read: () => current };
   }
 

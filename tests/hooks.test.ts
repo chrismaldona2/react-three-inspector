@@ -1,9 +1,9 @@
+import { StrictMode } from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { configureInspector } from "../src/config";
 import { useInspector } from "../src/use-inspector";
 import { useInspectorControls } from "../src/use-inspector-controls";
-import { StrictMode } from "react";
 
 type MockThreeState = {
   gl?: unknown; // R3F v9
@@ -39,7 +39,6 @@ const webglRenderer = { isWebGLRenderer: true };
 
 beforeEach(() => {
   threeState = { gl: webgpuRenderer };
-  configureInspector({ enabled: true });
 });
 
 describe("useInspector", () => {
@@ -393,5 +392,28 @@ describe("useInspectorControls", () => {
     });
     expect(disposeMock).toHaveBeenCalledTimes(1);
     expect(mountInspectorControlsMock.mock.calls[1][1]).toBe("B");
+  });
+
+  it("warns once for a non-WebGPU renderer", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    threeState = { gl: webglRenderer };
+
+    renderHook(() => useInspectorControls("Box", { speed: { value: 1 } }));
+    await vi.dynamicImportSettled();
+
+    expect(mountInspectorControlsMock).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not warn about the renderer when locally disabled", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    threeState = { gl: webglRenderer };
+
+    renderHook(() =>
+      useInspectorControls("Box", { speed: { value: 1 } }, { enabled: false }),
+    );
+    await vi.dynamicImportSettled();
+
+    expect(warn).not.toHaveBeenCalled();
   });
 });
