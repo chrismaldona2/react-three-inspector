@@ -21,15 +21,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
 
       - run: npm ci
-      - run: npx prettier --check .
+      - run: npm run format:check
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run test:types
@@ -61,7 +61,7 @@ jobs:
           cache: npm
 
       - run: npm ci
-      - run: npm install --no-save --package-lock=false --legacy-peer-deps ${{ matrix.install }}
+      - run: npm install --no-save --package-lock=false ${{ matrix.install }}
       - run: npm run typecheck
       - run: npm run test:types
       - run: npm run test
