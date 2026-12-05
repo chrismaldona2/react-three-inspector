@@ -44,7 +44,7 @@ function Box() {
   const mesh = useRef<Mesh>(null);
 
   useInspectorControls("Box", {
-    "Position": {
+    Position: {
       target: mesh,
       property: "position",
       min: -5,
@@ -52,10 +52,10 @@ function Box() {
       step: 0.1,
     },
     "Reset Position": () => mesh.current?.position.set(0, 0, 0),
-    "Visible": { target: mesh, property: "visible" },
-    "Transform": folder(
+    Visible: { target: mesh, property: "visible" },
+    Transform: folder(
       {
-        "Scale": {
+        Scale: {
           target: mesh,
           property: "scale",
           min: 0.1,
@@ -96,8 +96,8 @@ function ShaderPlane() {
   );
 
   useInspectorControls("Shader", {
-    "Tint": { target: uniforms.tint },
-    "Intensity": { target: uniforms.intensity, min: 0, max: 5, step: 0.05 },
+    Tint: { target: uniforms.tint },
+    Intensity: { target: uniforms.intensity, min: 0, max: 5, step: 0.05 },
   });
 
   return (
@@ -124,12 +124,12 @@ function Scene() {
   const [shape, setShape] = useState<"box" | "sphere">("box");
 
   useInspectorControls("Scene", {
-    "Preset": {
+    Preset: {
       value: preset,
       options: { Day: "day", Night: "night" },
       onChange: setPreset,
     },
-    "Shape": {
+    Shape: {
       value: shape,
       options: ["box", "sphere"],
       onChange: setShape,
@@ -210,8 +210,8 @@ function SelectedObjectControls({ selected }: { selected: "box" | "sphere" }) {
   useInspectorControls(
     "Selected",
     {
-      "Position": { target: active, property: "position", min: -5, max: 5 },
-      "Scale": { target: active, property: "scale", min: 0.1, max: 3 },
+      Position: { target: active, property: "position", min: -5, max: 5 },
+      Scale: { target: active, property: "scale", min: 0.1, max: 3 },
     },
     { deps: [selected] },
   );
@@ -262,24 +262,24 @@ configureInspector({ enabled: import.meta.env.DEV });
 
 Options apply only to the controls registered by that specific hook call:
 
-| Option | Type | Default | Description |
-| --- | --- | --- | --- |
-| `enabled` | `boolean` | `true` | Mounts or unmounts the controls defined in this hook call. |
-| `collapsed` | `boolean` | `false` | Starts this hook's panel collapsed (applied on first creation). |
-| `deps` | `readonly unknown[]` | `undefined` | Rebuilds the controls defined in this hook call when any dependency changes. |
+| Option      | Type                 | Default     | Description                                                                  |
+| ----------- | -------------------- | ----------- | ---------------------------------------------------------------------------- |
+| `enabled`   | `boolean`            | `true`      | Mounts or unmounts the controls defined in this hook call.                   |
+| `collapsed` | `boolean`            | `false`     | Starts this hook's panel collapsed (applied on first creation).              |
+| `deps`      | `readonly unknown[]` | `undefined` | Rebuilds the controls defined in this hook call when any dependency changes. |
 
 ### Control options
 
-| Option | Applies to | Description |
-| --- | --- | --- |
-| `min`, `max`, `step` | `number`, vectors | Numeric bounds. Setting both `min` and `max` renders a slider; otherwise renders a number input. |
-| `options` | `string`, `number`, `boolean` | Array or `{ label: value }` map rendered as a dropdown. |
-| `labels` | vectors | Custom axis labels (`{ x?, y?, z?, w? }`). |
-| `collapsed` | vectors | Starts the vector's subfolder collapsed. |
-| `color` | `number`, `string` | Forces or disables the color picker (useful for numeric hex like `0xff0000` or disabling auto-detection on `#rrggbb` strings). |
-| `info` | any control | Tooltip text shown on the control. |
-| `debounce` | any control | Delay in milliseconds before invoking `onChange`. |
-| `onChange` | any control | Called when the user edits the control. |
+| Option               | Applies to                    | Description                                                                                                                    |
+| -------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `min`, `max`, `step` | `number`, vectors             | Numeric bounds. Setting both `min` and `max` renders a slider; otherwise renders a number input.                               |
+| `options`            | `string`, `number`, `boolean` | Array or `{ label: value }` map rendered as a dropdown.                                                                        |
+| `labels`             | vectors                       | Custom axis labels (`{ x?, y?, z?, w? }`).                                                                                     |
+| `collapsed`          | vectors                       | Starts the vector's subfolder collapsed.                                                                                       |
+| `color`              | `number`, `string`            | Forces or disables the color picker (useful for numeric hex like `0xff0000` or disabling auto-detection on `#rrggbb` strings). |
+| `info`               | any control                   | Tooltip text shown on the control.                                                                                             |
+| `debounce`           | any control                   | Delay in milliseconds before invoking `onChange`.                                                                              |
+| `onChange`           | any control                   | Called when the user edits the control.                                                                                        |
 
 ## Good to know
 
