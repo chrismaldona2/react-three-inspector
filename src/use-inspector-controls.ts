@@ -65,7 +65,7 @@ function mountLazily(
  */
 export function useInspectorControls<
   T extends Record<string, unknown>,
-  const P extends object = {},
+  const P extends object = Record<never, never>,
 >(
   name: string,
   schema: SchemaOf<T, P>,
@@ -121,7 +121,7 @@ export function useInspectorControls<
  */
 export function folder<
   T extends Record<string, unknown>,
-  const P extends object = {},
+  const P extends object = Record<never, never>,
 >(children: SchemaOf<T, P>, options?: FolderOptions): FolderNode {
   return {
     isFolder: true,

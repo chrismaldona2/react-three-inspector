@@ -4,6 +4,7 @@ export default defineConfig({
   entry: ["src/index.ts"],
   format: ["esm"],
   dts: true,
+  tsconfig: "tsconfig.build.json",
   splitting: true,
   clean: true,
   sourcemap: true,
