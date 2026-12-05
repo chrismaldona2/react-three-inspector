@@ -1,3 +1,4 @@
+import type { Dispatch, SetStateAction } from "react";
 import { Color, Euler, Quaternion, Vector2, Vector3 } from "three/webgpu";
 import { describe, expectTypeOf, it } from "vitest";
 import { folder, useInspectorControls } from "../src/index";
@@ -14,6 +15,8 @@ describe("useInspectorControls type inference", () => {
     const euler = new Euler();
     const quat = new Quaternion();
     const ref: { current: { intensity: number } | null } = { current: null };
+    const preset = "day" as "day" | "night";
+    const setPreset: Dispatch<SetStateAction<"day" | "night">> = () => {};
 
     useInspectorControls("Box", {
       speed: {
@@ -144,6 +147,18 @@ describe("useInspectorControls type inference", () => {
           expectTypeOf(v).toEqualTypeOf<boolean>();
         },
       },
+      controlledUnion: {
+        value: preset,
+        options: ["day", "night"],
+        onChange: setPreset,
+      },
+      controlledUnionCallback: {
+        value: preset,
+        options: ["day", "night"],
+        onChange: (v) => {
+          expectTypeOf(v).toEqualTypeOf<"day" | "night">();
+        },
+      },
       nested: folder(
         {
           reset: () => {},
@@ -165,6 +180,7 @@ describe("useInspectorControls type inference", () => {
     const withFn = { speed: 1, fn: () => {} };
     const vec = new Vector3();
     const quat = new Quaternion();
+    const preset = "day" as "day" | "night";
 
     useInspectorControls("Invalid", {
       badProperty: {
@@ -212,6 +228,11 @@ describe("useInspectorControls type inference", () => {
         value: 1,
         // @ts-expect-error string options are not valid for a number value
         options: ["a", "b"],
+      },
+      badUnionOption: {
+        value: preset,
+        // @ts-expect-error "dusk" is not assignable to "day" | "night"
+        options: ["day", "dusk"],
       },
       labelsOnNumber: {
         value: 1,

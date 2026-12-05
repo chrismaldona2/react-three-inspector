@@ -155,18 +155,27 @@ type IsOmittedKey<T, P> = [DefinedKey<P>] extends [never]
     ? true
     : false;
 
-type Widen<T> = T extends number
-  ? number
-  : T extends boolean
-    ? boolean
-    : T extends string
-      ? string
-      : T;
+type IsUnion<T, U = T> = T extends unknown
+  ? [U] extends [T]
+    ? false
+    : true
+  : never;
+
+type Widen<T> =
+  IsUnion<T> extends true
+    ? T
+    : T extends number
+      ? number
+      : T extends boolean
+        ? boolean
+        : T extends string
+          ? string
+          : T;
 
 type PropertyValue<U, K> = [K] extends [keyof U] ? ValueOf<U[K]> : Editable;
 
 /** Resolves the value type used to type-check a schema entry's options and `onChange`. */
-type ResolveValue<T, P> = T extends ControlledValue
+type ResolveValue<T, P> = [T] extends [ControlledValue]
   ? Widen<T>
   : IsOmittedKey<T, P> extends true
     ? [SelfValue<Unwrap<T>>] extends [never]
