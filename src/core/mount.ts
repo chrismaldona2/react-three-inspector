@@ -7,6 +7,7 @@ import type {
   Group,
   MountedControls,
   MountOptions,
+  NodeHandle,
   Slot,
 } from "../internal-types";
 import type {
@@ -79,6 +80,8 @@ type MountContext = {
 type ControlBindings = {
   readonly ctx: MountContext;
   readonly group: Group;
+  readonly path: readonly string[];
+  readonly parentVisible: () => boolean;
   readonly node: ControlNode;
   readonly access: Access;
   readonly notifier: Notifier;
@@ -162,20 +165,53 @@ function createColorSlot(
   return null;
 }
 
-/** Registers a control and wires controlled sync or frame-loop listening. */
-function registerControl<T>(
+/** Returns whether the node at `path` is currently enabled (`false` if removed). */
+function enabledAt(getRoot: () => Schema, path: readonly string[]): boolean {
+  const node = findNode(getRoot(), path);
+  if (node === undefined) return false;
+  if (isFolderNode(node)) return node.options?.enabled !== false;
+  if (isActionNode(node))
+    return isActionConfig(node) ? node.enabled !== false : true;
+  return node.enabled !== false;
+}
+
+/**
+ * Syncs a node's DOM visibility on render and returns its effective visibility.
+ * Folders register before children, so parent state updates first.
+ */
+function trackVisibility(
   ctx: MountContext,
-  access: Access,
-  controlled: boolean,
-  listen: ResolvedListen | null,
-  notifier: Notifier,
-  displayPath: string,
+  path: readonly string[],
+  parentVisible: () => boolean,
+  handle: NodeHandle,
+): () => boolean {
+  let visible = true;
+
+  const update = () => {
+    const own = enabledAt(ctx.getRoot, path);
+    visible = own && parentVisible();
+    handle.setVisible(own);
+  };
+
+  // Apply initial state at mount since sync() doesn't run after async mount resolves
+  update();
+  ctx.syncers.push(update);
+  return () => visible;
+}
+
+/** Registers a control and wires visibility, controlled sync, or frame-loop listening. */
+function registerControl<T>(
+  bindings: ControlBindings,
   slot: Slot<T>,
+  bindVisibility: (handle: NodeHandle) => () => boolean,
   create: (slot: Slot<T>) => ControlHandle<T>,
 ): void {
+  const { ctx, access, controlled, listen, notifier, displayPath } = bindings;
+
   if (!controlled && listen === null) {
     const handle = create(slot);
     ctx.disposers.push(handle.dispose);
+    bindVisibility(handle);
     return;
   }
 
@@ -185,13 +221,14 @@ function registerControl<T>(
     get: () => slot.get(),
     set: (next) => {
       slot.set(next);
-      // Controlled values update on the next render. Target values update immediately
+      // Controlled values update on the next render; target values update immediately
       lastValue = controlled ? next : slot.get();
     },
   };
 
   const handle = create(trackedSlot);
   ctx.disposers.push(handle.dispose);
+  const isVisible = bindVisibility(handle);
 
   const pushIfChanged = () => {
     if (notifier.pending() || access.get() === undefined) return;
@@ -209,7 +246,7 @@ function registerControl<T>(
   }
 
   const poll = () => {
-    if (handle.isBusy()) return;
+    if (!isVisible() || handle.isBusy()) return;
     try {
       pushIfChanged();
     } catch (error) {
@@ -230,51 +267,35 @@ function mountTyped<T>(
   fallback: T,
   create: (slot: Slot<T>) => ControlHandle<T>,
 ): void {
-  const { ctx, access, notifier, controlled, listen, displayPath } = bindings;
+  const { ctx, path, parentVisible, access, notifier, displayPath } = bindings;
   const slot = typedSlot(access, guard, fallback, displayPath, notifier.notify);
   registerControl(
-    ctx,
-    access,
-    controlled,
-    listen,
-    notifier,
-    displayPath,
+    bindings,
     slot,
+    (h) => trackVisibility(ctx, path, parentVisible, h),
     create,
   );
 }
 
 /** Mounts a vector control as a subfolder with one numeric control per defined axis. */
 function mountVector(bindings: ControlBindings, value: VectorLike): void {
-  const {
-    ctx,
-    group,
-    node,
-    access,
-    notifier,
-    controlled,
-    listen,
-    spec,
-    displayPath,
-  } = bindings;
+  const { ctx, path, parentVisible, group, node, access, notifier, spec } =
+    bindings;
   const { min, max, step } = node;
 
   const folder = ctx.adapter.acquireFolder(group, spec.name, {
     collapsed: node.collapsed,
   });
   ctx.disposers.push(folder.dispose);
+  const isVectorVisible = trackVisibility(ctx, path, parentVisible, folder);
 
   for (const axis of AXES) {
     if (!isNumber(value[axis])) continue;
     const slot = axisSlot(access, axis, notifier.notify);
     registerControl(
-      ctx,
-      access,
-      controlled,
-      listen,
-      notifier,
-      displayPath,
+      bindings,
       slot,
+      () => isVectorVisible,
       (s) =>
         ctx.adapter.addNumber(folder.group, s, {
           name: node.labels?.[axis] ?? axis,
@@ -295,6 +316,8 @@ function mountControl(
   displayPath: string,
   resolve: Resolve,
   inheritedListen: ResolvedListen | null,
+  path: readonly string[],
+  parentVisible: () => boolean,
 ): void {
   const node = resolve();
   if (node === null) return;
@@ -333,6 +356,8 @@ function mountControl(
   const spec: ControlSpec = { name: label, info };
   const bindings: ControlBindings = {
     ctx,
+    path,
+    parentVisible,
     group,
     node,
     access,
@@ -360,13 +385,9 @@ function mountControl(
   const colorInputSlot = createColorSlot(value, color, access, notifier.notify);
   if (colorInputSlot !== null) {
     registerControl(
-      ctx,
-      access,
-      controlled,
-      listen,
-      notifier,
-      displayPath,
+      bindings,
       colorInputSlot,
+      (h) => trackVisibility(ctx, path, parentVisible, h),
       (s) => adapter.addColor(group, s, spec),
     );
     return;
@@ -408,6 +429,7 @@ function mountSchema(
   schema: Schema,
   path: readonly string[],
   inheritedListen: ResolvedListen | null,
+  parentVisible: () => boolean,
 ): void {
   for (const [key, node] of Object.entries(schema)) {
     const nodePath = [...path, key];
@@ -416,13 +438,14 @@ function mountSchema(
       // Look up the latest callback on each click so actions never run stale closures
       const run = () => {
         const latest = findNode(ctx.getRoot(), nodePath);
-        if (isActionNode(latest)) actionOf(latest)();
+        if (!isActionNode(latest)) return;
+        if (isActionConfig(latest) && latest.enabled === false) return;
+        actionOf(latest)();
       };
       const info = isActionConfig(node) ? node.info : undefined;
-
-      ctx.disposers.push(
-        ctx.adapter.addAction(group, run, { name: key, info }),
-      );
+      const action = ctx.adapter.addAction(group, run, { name: key, info });
+      ctx.disposers.push(action.dispose);
+      trackVisibility(ctx, nodePath, parentVisible, action);
       continue;
     }
 
@@ -431,6 +454,12 @@ function mountSchema(
         collapsed: node.options?.collapsed,
       });
       ctx.disposers.push(folder.dispose);
+      const isFolderVisible = trackVisibility(
+        ctx,
+        nodePath,
+        parentVisible,
+        folder,
+      );
 
       const folderPath = formatPath(ctx.rootName, nodePath);
       const folderListen =
@@ -438,7 +467,14 @@ function mountSchema(
           ? inheritedListen
           : resolveListen(node.options.listen, folderPath);
 
-      mountSchema(ctx, folder.group, node.children, nodePath, folderListen);
+      mountSchema(
+        ctx,
+        folder.group,
+        node.children,
+        nodePath,
+        folderListen,
+        isFolderVisible,
+      );
       continue;
     }
 
@@ -452,7 +488,16 @@ function mountSchema(
     }
 
     const resolve: Resolve = () => controlAt(ctx.getRoot, nodePath);
-    mountControl(ctx, group, key, displayPath, resolve, inheritedListen);
+    mountControl(
+      ctx,
+      group,
+      key,
+      displayPath,
+      resolve,
+      inheritedListen,
+      nodePath,
+      parentVisible,
+    );
   }
 }
 
@@ -474,7 +519,7 @@ export function mountControls(
   const rootListen = resolveListen(listen, rootName ?? "Inspector");
 
   withRollback(
-    () => mountSchema(ctx, group, getRoot(), [], rootListen),
+    () => mountSchema(ctx, group, getRoot(), [], rootListen, () => true),
     () => disposeAll(ctx.disposers),
     "mount error",
   );

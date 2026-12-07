@@ -172,13 +172,13 @@ describe("InspectorAdapter", () => {
         { name: "color" },
       ),
     ];
-    const disposeAction = adapter.addAction(root.group, onRun, {
+
+    const action = adapter.addAction(root.group, onRun, {
       name: "reset",
     });
-
     expect(root.group.objects).toHaveLength(5);
+    action.dispose();
 
-    disposeAction();
     for (const h of handles) h.dispose();
 
     expect(root.group.objects).toHaveLength(0);
@@ -348,6 +348,44 @@ describe("InspectorAdapter", () => {
     expect(select.value).toBe("B");
 
     handle.dispose();
+    root.dispose();
+  });
+
+  it("votes on shared folder visibility across multiple acquirers and on dispose", () => {
+    const adapter = createTestAdapter();
+    const root = adapter.acquireRoot("VotingRoot");
+
+    const a = adapter.acquireFolder(root.group, "Shared");
+    const b = adapter.acquireFolder(root.group, "Shared");
+    assertRuntimeGroup(a.group);
+    const dom = a.group.paramList.domElement;
+
+    // Hiding one acquirer keeps the shared folder visible
+    a.setVisible(false);
+    expect(dom.style.display).not.toBe("none");
+
+    // Hiding both hides the folder
+    b.setVisible(false);
+    expect(dom.style.display).toBe("none");
+
+    // Showing one brings it back
+    a.setVisible(true);
+    expect(dom.style.display).not.toBe("none");
+
+    // Disposing the last visible acquirer hides the folder while the hidden one remains
+    a.dispose();
+    expect(dom.style.display).toBe("none");
+
+    // setVisible after dispose is a no-op
+    a.setVisible(true);
+    expect(dom.style.display).toBe("none");
+
+    // A new visible acquirer shows it again
+    const c = adapter.acquireFolder(root.group, "Shared");
+    expect(dom.style.display).not.toBe("none");
+
+    b.dispose();
+    c.dispose();
     root.dispose();
   });
 });

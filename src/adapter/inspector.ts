@@ -12,7 +12,9 @@ import type {
   ControlSpec,
   Dispose,
   Group,
+  GroupHandle,
   GroupOptions,
+  NodeHandle,
   Slot,
 } from "../internal-types";
 import type { NumberOptions } from "../types";
@@ -23,15 +25,17 @@ import { once, withRollback } from "../utils/lifecycle";
 type Shared<T> = {
   readonly value: T;
   count: number;
-};
-
-type GroupHandle = {
-  readonly group: Group;
-  readonly dispose: Dispose;
+  visibleVotes: number;
+  readonly applyVisibility: (visible: boolean) => void;
 };
 
 type SelectOptions<T> = {
   readonly options: readonly T[] | Readonly<Record<string, T>>;
+};
+
+type Hideable = {
+  show(): unknown;
+  hide(): unknown;
 };
 
 // Events stopped on the inspector DOM so UI interactions don't reach the canvas
@@ -89,22 +93,60 @@ function trackInteraction(domElement: HTMLElement) {
   };
 }
 
-/** Returns a shared entry, destroying it once all callers dispose. */
-function acquireShared<K, V>(
+/** Returns a visibility toggle that skips redundant show/hide calls. */
+function createVisibility(node: Hideable): (visible: boolean) => void {
+  let shown = true;
+  return (visible: boolean) => {
+    if (visible === shown) return;
+    shown = visible;
+    if (visible) node.show();
+    else node.hide();
+  };
+}
+
+/** Returns a shared group with ref-counted disposal and visibility voting. */
+function acquireShared<K, V extends Hideable>(
   map: Map<K, Shared<V>>,
   key: K,
   create: () => V,
   destroy: (value: V) => void,
-): { value: V; dispose: Dispose } {
-  const entry = map.get(key) ?? { value: create(), count: 0 };
-  map.set(key, entry);
+): { value: V; setVisible: (visible: boolean) => void; dispose: Dispose } {
+  let entry = map.get(key);
+  if (!entry) {
+    const value = create();
+    entry = {
+      value,
+      count: 0,
+      visibleVotes: 0,
+      applyVisibility: createVisibility(value),
+    };
+    map.set(key, entry);
+  }
+
   entry.count++;
+  entry.visibleVotes++;
+  entry.applyVisibility(entry.visibleVotes > 0);
+
+  let visible = true;
+  let disposed = false;
 
   return {
     value: entry.value,
+    setVisible: (next: boolean) => {
+      if (disposed || next === visible) return;
+      visible = next;
+      entry.visibleVotes += next ? 1 : -1;
+      entry.applyVisibility(entry.visibleVotes > 0);
+    },
     dispose: once(() => {
+      disposed = true;
+      if (visible) entry.visibleVotes--;
       entry.count--;
-      if (entry.count > 0) return;
+
+      if (entry.count > 0) {
+        entry.applyVisibility(entry.visibleVotes > 0);
+        return;
+      }
 
       try {
         destroy(entry.value);
@@ -195,14 +237,14 @@ export class InspectorAdapter {
 
   /** Acquires a shared root group by name. */
   acquireRoot(name: string, options?: GroupOptions): GroupHandle {
-    const { value, dispose } = acquireShared(
+    const { value, setVisible, dispose } = acquireShared(
       this.roots,
       name,
       () =>
         this.applyGroupOptions(this.inspector.createParameters(name), options),
       (group) => removeRoot(group),
     );
-    return { group: value, dispose };
+    return { group: value, setVisible, dispose };
   }
 
   /** Acquires a shared subfolder inside `parent`. */
@@ -217,13 +259,13 @@ export class InspectorAdapter {
       this.subfolders.set(parent, folders);
     }
 
-    const { value, dispose } = acquireShared(
+    const { value, setVisible, dispose } = acquireShared(
       folders,
       name,
       () => this.applyGroupOptions(parent.addFolder(name), options),
       (child) => removeFolder(parent, child),
     );
-    return { group: value, dispose };
+    return { group: value, setVisible, dispose };
   }
 
   /** Adds a number input, or a slider when both min and max are set. */
@@ -325,13 +367,16 @@ export class InspectorAdapter {
   }
 
   /** Adds a clickable action button. */
-  addAction(group: Group, run: () => void, spec: ControlSpec): Dispose {
+  addAction(group: Group, run: () => void, spec: ControlSpec): NodeHandle {
     const editor = this.configureEditor(
       group,
       group.add({ val: run }, "val"),
       spec,
     );
-    return once(() => removeEditor(group, editor));
+    return {
+      setVisible: createVisibility(editor),
+      dispose: once(() => removeEditor(group, editor)),
+    };
   }
 
   /** Applies initial folder options to a newly created group. */
@@ -420,6 +465,7 @@ export class InspectorAdapter {
     return {
       push,
       isBusy: interaction.isBusy,
+      setVisible: createVisibility(created),
       dispose: once(() => {
         interaction.dispose();
         removeEditor(group, created);
