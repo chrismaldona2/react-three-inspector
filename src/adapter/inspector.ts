@@ -11,9 +11,10 @@ import type {
   ControlSpec,
   Dispose,
   Group,
+  RootOptions,
   Slot,
 } from "../internal-types";
-import type { FolderOptions, NumberOptions } from "../types";
+import type { NumberOptions } from "../types";
 import { isRecord } from "../utils/guards";
 import { createError, warnOnce } from "../utils/log";
 import { once, withRollback } from "../utils/lifecycle";
@@ -157,7 +158,7 @@ export class InspectorAdapter {
   }
 
   /** Acquires a shared root group by name. */
-  acquireRoot(name: string, options?: FolderOptions): GroupHandle {
+  acquireRoot(name: string, options?: RootOptions): GroupHandle {
     const { value, dispose } = acquireShared(
       this.roots,
       name,
@@ -172,7 +173,7 @@ export class InspectorAdapter {
   acquireFolder(
     parent: Group,
     name: string,
-    options?: FolderOptions,
+    options?: RootOptions,
   ): GroupHandle {
     let folders = this.subfolders.get(parent);
     if (!folders) {
@@ -288,7 +289,7 @@ export class InspectorAdapter {
   }
 
   /** Applies initial folder options to a newly created group. */
-  private applyFolderOptions(group: Group, options?: FolderOptions): Group {
+  private applyFolderOptions(group: Group, options?: RootOptions): Group {
     if (options?.collapsed) group.close();
     return group;
   }

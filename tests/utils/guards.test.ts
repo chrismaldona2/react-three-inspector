@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  actionOf,
+  isActionConfig,
   isActionNode,
   isChoice,
   isColor,
@@ -79,22 +81,34 @@ describe("guards", () => {
   it("schema node guards", () => {
     const folder = { isFolder: true as const, children: {} };
     const action = () => {};
+    const actionConfig = { onClick: () => {}, enabled: false };
     const targetNode = { target: {} };
     const controlledNode = { value: 1 };
 
     expect(isFolderNode(folder)).toBe(true);
     expect(isFolderNode(targetNode)).toBe(false);
+    expect(isFolderNode(actionConfig)).toBe(false);
 
     expect(isControlNode(targetNode)).toBe(true);
     expect(isControlNode(controlledNode)).toBe(true);
     expect(isControlNode(folder)).toBe(false);
     expect(isControlNode(action)).toBe(false);
+    expect(isControlNode(actionConfig)).toBe(false);
     expect(isControlNode(undefined)).toBe(false);
 
+    expect(isActionConfig(actionConfig)).toBe(true);
+    expect(isActionConfig(action)).toBe(false);
+    expect(isActionConfig(targetNode)).toBe(false);
+    expect(isActionConfig(undefined)).toBe(false);
+
     expect(isActionNode(action)).toBe(true);
+    expect(isActionNode(actionConfig)).toBe(true);
     expect(isActionNode(folder)).toBe(false);
     expect(isActionNode(targetNode)).toBe(false);
     expect(isActionNode(undefined)).toBe(false);
+
+    expect(actionOf(action)).toBe(action);
+    expect(actionOf(actionConfig)).toBe(actionConfig.onClick);
 
     expect(isTargetNode(targetNode)).toBe(true);
     expect(isControlledNode(targetNode)).toBe(false);

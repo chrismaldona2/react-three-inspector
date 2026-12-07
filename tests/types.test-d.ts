@@ -251,4 +251,92 @@ describe("useInspectorControls type inference", () => {
       },
     });
   });
+
+  it("supports listen, per-node enabled, and ActionConfig while rejecting invalid options", () => {
+    const state = { speed: 1, active: true };
+    const vec = new Vector3();
+    const singleUniform = { value: 1.5 };
+    const preset = "day" as "day" | "night";
+
+    useInspectorControls(
+      "Live",
+      {
+        speed: {
+          target: state,
+          property: "speed",
+          listen: true,
+          enabled: true,
+          onChange: (v) => {
+            expectTypeOf(v).toEqualTypeOf<number>();
+          },
+        },
+        throttled: {
+          target: vec,
+          listen: { fps: 15 },
+          enabled: false,
+          onChange: (v) => {
+            expectTypeOf(v).toEqualTypeOf<Vector3>();
+          },
+        },
+        optOut: {
+          target: singleUniform,
+          listen: false,
+          onChange: (v) => {
+            expectTypeOf(v).toEqualTypeOf<number>();
+          },
+        },
+        controlledEnabled: {
+          value: preset,
+          options: ["day", "night"],
+          enabled: true,
+          onChange: (v) => {
+            expectTypeOf(v).toEqualTypeOf<"day" | "night">();
+          },
+        },
+        actionObj: {
+          onClick: () => {},
+          enabled: true,
+          info: "Resets scene",
+        },
+        bareBtn: () => {},
+        sub: folder(
+          {
+            inner: { target: state, property: "active" },
+          },
+          { collapsed: true, enabled: false, listen: { fps: 10 } },
+        ),
+      },
+      { enabled: true, collapsed: false, listen: true, deps: [state] },
+    );
+
+    useInspectorControls("InvalidLive", {
+      listenOnControlled: {
+        value: 1,
+        // @ts-expect-error listen is not valid on controlled controls
+        listen: true,
+      },
+      bareNumberListen: {
+        target: state,
+        property: "speed",
+        // @ts-expect-error bare numbers are not valid for listen; use { fps }
+        listen: 15,
+      },
+      badFps: {
+        target: state,
+        property: "speed",
+        // @ts-expect-error fps must be a number
+        listen: { fps: "10" },
+      },
+      badActionOption: {
+        // @ts-expect-error listen is not valid on action configs
+        onClick: () => {},
+        listen: true,
+      },
+      badFolderDeps: folder(
+        { inner: { target: state, property: "speed" } },
+        // @ts-expect-error deps is only valid on hook options, not folder()
+        { deps: [] },
+      ),
+    });
+  });
 });
