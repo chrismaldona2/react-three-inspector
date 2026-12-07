@@ -8,6 +8,7 @@ import type {
   SchemaNode,
   VectorLike,
   ActionNode,
+  ActionConfig,
 } from "../types";
 
 /** @internal */
@@ -82,8 +83,22 @@ export function isVector(value: unknown): value is VectorLike {
 }
 
 /** @internal */
+export function isActionConfig(
+  node: SchemaNode | undefined,
+): node is ActionConfig {
+  return (
+    isRecord(node) && "onClick" in node && typeof node.onClick === "function"
+  );
+}
+
+/** @internal */
 export function isActionNode(node: SchemaNode | undefined): node is ActionNode {
-  return typeof node === "function";
+  return typeof node === "function" || isActionConfig(node);
+}
+
+/** @internal Returns the click handler of a bare function or `ActionConfig` node. */
+export function actionOf(node: ActionNode): () => void {
+  return typeof node === "function" ? node : node.onClick;
 }
 
 /** @internal */

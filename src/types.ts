@@ -61,19 +61,34 @@ export type NumberOptions = {
   readonly step?: number;
 };
 
+/** Controls frame-loop synchronization from target values back to the inspector UI. */
+export type ListenOption = boolean | { readonly fps?: number };
+
 /** Options for configuring a folder in the inspector. */
 export type FolderOptions = {
   /** Starts the folder collapsed. Applied only when the folder is first created. */
   readonly collapsed?: boolean;
+
+  /** Shows or hides this folder's controls and pauses listening. Reactive without `deps`. Defaults to `true`. */
+  readonly enabled?: boolean;
+
+  /** Default `listen` setting inherited by target-bound controls inside this folder. Frozen at mount. */
+  readonly listen?: ListenOption;
 };
 
 /** Options for configuring the inspector controls mounted by the hook. */
-export type InspectorControlsOptions = FolderOptions & {
+export type InspectorControlsOptions = {
   /** Mounts or unmounts the controls group when toggled. Defaults to `true`. */
   readonly enabled?: boolean;
 
+  /** Starts the root panel collapsed. Applied only when the panel is first created. */
+  readonly collapsed?: boolean;
+
   /** Rebuilds controls when any dependency changes. */
   readonly deps?: readonly unknown[];
+
+  /** Default `listen` setting inherited by target-bound controls in this hook. Frozen at mount. */
+  readonly listen?: ListenOption;
 };
 
 /** Runtime configuration shared by all control kinds. `SchemaOf` narrows these via `Config<V>`. */
@@ -85,18 +100,21 @@ export type ControlConfig = NumberOptions & {
   readonly color?: boolean;
   readonly info?: string;
   readonly debounce?: number;
+  readonly enabled?: boolean;
 };
 
 export type TargetNode = ControlConfig & {
   readonly target: unknown;
   readonly property?: string;
   readonly value?: never;
+  readonly listen?: ListenOption;
 };
 
 export type ControlledNode = ControlConfig & {
   readonly value: ControlledValue;
   readonly target?: never;
   readonly property?: never;
+  readonly listen?: never;
 };
 
 export type ControlNode = TargetNode | ControlledNode;
@@ -107,7 +125,17 @@ export type FolderNode = {
   readonly options?: FolderOptions;
 };
 
-export type ActionNode = () => void;
+type ControlOnlyKeys = Exclude<keyof TargetNode, "enabled" | "info">;
+
+export type ActionConfig = {
+  readonly [K in ControlOnlyKeys]?: never;
+} & {
+  readonly onClick: () => void;
+  readonly enabled?: boolean;
+  readonly info?: string;
+};
+
+export type ActionNode = (() => void) | ActionConfig;
 
 export type SchemaNode = ControlNode | FolderNode | ActionNode;
 
@@ -143,6 +171,9 @@ type Config<V> = {
 
   /** Delay in milliseconds before invoking `onChange`. */
   readonly debounce?: number;
+
+  /** Shows or hides the control and pauses listening when false. Reactive without `deps`. Defaults to `true`. */
+  readonly enabled?: boolean;
 
   onChange?(value: V): void;
 };
@@ -185,10 +216,22 @@ type ResolveValue<T, P> = [T] extends [ControlledValue]
 
 /** Enforces valid `target`/`property`/`value` combinations per entry. */
 type ControlConstraints<T> = T extends ControlledValue
-  ? { readonly target?: never; readonly property?: never }
+  ? {
+      readonly target?: never;
+      readonly property?: never;
+      readonly listen?: never;
+    }
   : [SelfValue<Unwrap<T>>] extends [never]
-    ? { readonly property: EditableKeys<Unwrap<T>>; readonly value?: never }
-    : { readonly property?: EditableKeys<Unwrap<T>>; readonly value?: never };
+    ? {
+        readonly property: EditableKeys<Unwrap<T>>;
+        readonly value?: never;
+        readonly listen?: ListenOption;
+      }
+    : {
+        readonly property?: EditableKeys<Unwrap<T>>;
+        readonly value?: never;
+        readonly listen?: ListenOption;
+      };
 
 type SchemaEntry<T, P> =
   | ({

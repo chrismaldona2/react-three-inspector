@@ -6,17 +6,14 @@ import type {
   Dispose,
   Group,
   MountedControls,
+  RootOptions,
   Slot,
 } from "../internal-types";
-import type {
-  ControlNode,
-  FolderOptions,
-  Schema,
-  SchemaNode,
-  VectorLike,
-} from "../types";
+import type { ControlNode, Schema, SchemaNode, VectorLike } from "../types";
 import {
+  actionOf,
   AXES,
+  isActionConfig,
   isActionNode,
   isBoolean,
   isChoice,
@@ -325,9 +322,13 @@ function mountSchema(
       // Look up the latest callback on each click so actions never run stale closures
       const run = () => {
         const latest = findNode(ctx.getRoot(), nodePath);
-        if (isActionNode(latest)) latest();
+        if (isActionNode(latest)) actionOf(latest)();
       };
-      ctx.disposers.push(ctx.adapter.addAction(group, run, { name: key }));
+      const info = isActionConfig(node) ? node.info : undefined;
+
+      ctx.disposers.push(
+        ctx.adapter.addAction(group, run, { name: key, info }),
+      );
       continue;
     }
 
@@ -390,7 +391,7 @@ export function mountInspectorControls(
   renderer: WebGPURenderer,
   name: string,
   getRoot: () => Schema,
-  options?: FolderOptions,
+  options?: RootOptions,
 ): MountedControls {
   const adapter = InspectorAdapter.forRenderer(renderer);
   const root = adapter.acquireRoot(name, options);

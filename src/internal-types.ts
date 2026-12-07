@@ -1,5 +1,10 @@
 import type { ParametersGroup } from "three/addons/inspector/tabs/Parameters.js";
 
+/** @internal Options accepted when creating a root or folder group. */
+export type RootOptions = {
+  readonly collapsed?: boolean;
+};
+
 /** @internal Inspector parameter group handle. */
 export type Group = ParametersGroup;
 
