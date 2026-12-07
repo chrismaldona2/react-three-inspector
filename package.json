@@ -1,6 +1,6 @@
 {
   "name": "react-three-inspector",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Declarative debug controls and Three.js WebGPU Inspector integration for React Three Fiber.",
   "type": "module",
   "sideEffects": false,
@@ -31,7 +31,9 @@
     "test:types": "vitest run --typecheck.only",
     "test:coverage": "vitest run --coverage",
     "check:pkg": "publint --strict && attw --pack --profile esm-only",
-    "prepublishOnly": "npm run lint && npm run typecheck && npm run test && npm run test:types && npm run build && npm run check:pkg"
+    "prepublishOnly": "npm run lint && npm run typecheck && npm run test && npm run test:types && npm run build && npm run check:pkg",
+    "prepack": "node scripts/readme-npm.mjs transform",
+    "postpack": "node scripts/readme-npm.mjs restore"
   },
   "keywords": [
     "three",
