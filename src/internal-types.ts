@@ -1,7 +1,8 @@
 import type { ParametersGroup } from "three/addons/inspector/tabs/Parameters.js";
+import type { InspectorControlsOptions } from "./types";
 
 /** @internal Options accepted when creating a root or folder group. */
-export type RootOptions = {
+export type GroupOptions = {
   readonly collapsed?: boolean;
 };
 
@@ -23,9 +24,10 @@ export type ControlSpec = {
   readonly info?: string;
 };
 
-/** @internal Handle for pushing updates to and disposing a mounted editor. */
+/** @internal Controls a mounted editor. */
 export type ControlHandle<T> = {
   readonly push: (value: T) => void;
+  readonly isBusy: () => boolean;
   readonly dispose: Dispose;
 };
 
@@ -34,3 +36,9 @@ export type MountedControls = {
   readonly sync: () => void;
   readonly dispose: Dispose;
 };
+
+/** @internal Initial options forwarded when mounting a hook's root group. */
+export type MountOptions = Pick<
+  InspectorControlsOptions,
+  "collapsed" | "listen"
+>;

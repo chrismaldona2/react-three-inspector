@@ -5,13 +5,14 @@ import {
   removeEditor,
   removeFolder,
   removeRoot,
+  type InspectorEditor,
 } from "./internals";
 import type {
   ControlHandle,
   ControlSpec,
   Dispose,
   Group,
-  RootOptions,
+  GroupOptions,
   Slot,
 } from "../internal-types";
 import type { NumberOptions } from "../types";
@@ -33,13 +34,6 @@ type SelectOptions<T> = {
   readonly options: readonly T[] | Readonly<Record<string, T>>;
 };
 
-type Editor<T = unknown> = {
-  name(label: string): unknown;
-  info(text: string): unknown;
-  setValue(value: T): unknown;
-  getValue(): T;
-};
-
 // Events stopped on the inspector DOM so UI interactions don't reach the canvas
 // pointermove and pointerup are omitted so ValueNumber drags still reach document listeners
 const STOP_PROPAGATION_EVENTS = [
@@ -52,6 +46,48 @@ const STOP_PROPAGATION_EVENTS = [
   "keyup",
 ] as const;
 const stopPropagation = (event: Event) => event.stopPropagation();
+
+/** Returns true when element is a text or number input. */
+function isTextInput(el: Element | null): boolean {
+  return (
+    el instanceof HTMLInputElement &&
+    (el.type === "text" || el.type === "number")
+  );
+}
+
+/** Tracks when the user is focusing or dragging an editor. */
+function trackInteraction(domElement: HTMLElement) {
+  let dragging = false;
+  const doc = domElement.ownerDocument;
+  const win = doc.defaultView;
+
+  const stopDrag = () => {
+    if (!dragging) return;
+    dragging = false;
+    win?.removeEventListener("pointerup", stopDrag);
+    win?.removeEventListener("pointercancel", stopDrag);
+  };
+
+  const startDrag = () => {
+    if (dragging) return;
+    dragging = true;
+    win?.addEventListener("pointerup", stopDrag);
+    win?.addEventListener("pointercancel", stopDrag);
+  };
+
+  domElement.addEventListener("pointerdown", startDrag);
+
+  return {
+    isBusy: () =>
+      dragging ||
+      (domElement.contains(doc.activeElement) &&
+        isTextInput(doc.activeElement)),
+    dispose: () => {
+      domElement.removeEventListener("pointerdown", startDrag);
+      stopDrag();
+    },
+  };
+}
 
 /** Returns a shared entry, destroying it once all callers dispose. */
 function acquireShared<K, V>(
@@ -158,12 +194,12 @@ export class InspectorAdapter {
   }
 
   /** Acquires a shared root group by name. */
-  acquireRoot(name: string, options?: RootOptions): GroupHandle {
+  acquireRoot(name: string, options?: GroupOptions): GroupHandle {
     const { value, dispose } = acquireShared(
       this.roots,
       name,
       () =>
-        this.applyFolderOptions(this.inspector.createParameters(name), options),
+        this.applyGroupOptions(this.inspector.createParameters(name), options),
       (group) => removeRoot(group),
     );
     return { group: value, dispose };
@@ -173,7 +209,7 @@ export class InspectorAdapter {
   acquireFolder(
     parent: Group,
     name: string,
-    options?: RootOptions,
+    options?: GroupOptions,
   ): GroupHandle {
     let folders = this.subfolders.get(parent);
     if (!folders) {
@@ -184,7 +220,7 @@ export class InspectorAdapter {
     const { value, dispose } = acquireShared(
       folders,
       name,
-      () => this.applyFolderOptions(parent.addFolder(name), options),
+      () => this.applyGroupOptions(parent.addFolder(name), options),
       (child) => removeFolder(parent, child),
     );
     return { group: value, dispose };
@@ -273,8 +309,18 @@ export class InspectorAdapter {
     slot: Slot<T>,
     spec: ControlSpec & SelectOptions<T>,
   ): ControlHandle<T> {
-    return this.mountEditor(group, slot, spec, (proxy) =>
-      group.add(proxy, "val", spec.options),
+    const validValues = new Set<T>(
+      Array.isArray(spec.options)
+        ? spec.options
+        : (Object.values(spec.options) as T[]),
+    );
+
+    return this.mountEditor(
+      group,
+      slot,
+      spec,
+      (proxy) => group.add(proxy, "val", spec.options),
+      { canPush: (value) => validValues.has(value) },
     );
   }
 
@@ -289,7 +335,7 @@ export class InspectorAdapter {
   }
 
   /** Applies initial folder options to a newly created group. */
-  private applyFolderOptions(group: Group, options?: RootOptions): Group {
+  private applyGroupOptions(group: Group, options?: GroupOptions): Group {
     if (options?.collapsed) group.close();
     return group;
   }
@@ -299,15 +345,15 @@ export class InspectorAdapter {
     group: Group,
     createdEditor: unknown,
     spec: ControlSpec,
-    setup?: (editor: Editor<T>) => void,
-  ): Editor<T> {
+    setup?: (editor: InspectorEditor<T>) => void,
+  ): InspectorEditor<T> {
     if (createdEditor == null) {
       throw createError(
         `Inspector could not create an editor for "${spec.name}".`,
       );
     }
 
-    const editor = createdEditor as Editor<T>;
+    const editor = createdEditor as InspectorEditor<T>;
 
     return withRollback(
       () => {
@@ -328,16 +374,18 @@ export class InspectorAdapter {
     spec: ControlSpec,
     create: (proxy: { val: T }) => unknown,
     options?: {
-      setup?: (editor: Editor<T>) => void;
+      setup?: (editor: InspectorEditor<T>) => void;
       wrapSlot?: (slot: Slot<T>, push: (value: T) => void) => Slot<T>;
+      canPush?: (value: T) => boolean;
     },
   ): ControlHandle<T> {
     // Prevents push() from re-entering slot.set() when Three.js fires its change handler
     let syncing = false;
-    let editor: Editor<T> | null = null;
+    let editor: InspectorEditor<T> | null = null;
 
     const push = (value: T) => {
       if (editor === null || Object.is(editor.getValue(), value)) return;
+      if (options?.canPush && !options.canPush(value)) return;
       syncing = true;
 
       try {
@@ -367,9 +415,15 @@ export class InspectorAdapter {
     );
     editor = created;
 
+    const interaction = trackInteraction(created.domElement);
+
     return {
       push,
-      dispose: once(() => removeEditor(group, created)),
+      isBusy: interaction.isBusy,
+      dispose: once(() => {
+        interaction.dispose();
+        removeEditor(group, created);
+      }),
     };
   }
 }

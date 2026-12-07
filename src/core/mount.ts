@@ -6,10 +6,16 @@ import type {
   Dispose,
   Group,
   MountedControls,
-  RootOptions,
+  MountOptions,
   Slot,
 } from "../internal-types";
-import type { ControlNode, Schema, SchemaNode, VectorLike } from "../types";
+import type {
+  ControlNode,
+  ListenOption,
+  Schema,
+  SchemaNode,
+  VectorLike,
+} from "../types";
 import {
   actionOf,
   AXES,
@@ -44,8 +50,11 @@ import {
   typedSlot,
 } from "./slots";
 import { disposeAll, once, withRollback } from "../utils/lifecycle";
+import { subscribeFrame, throttleTick } from "../utils/frame-loop";
 
 type Sync = () => void;
+
+type ResolvedListen = { readonly fps?: number };
 
 /** @internal Subset of InspectorAdapter used to mount controls. */
 export type ControlsAdapter = Pick<
@@ -74,6 +83,7 @@ type ControlBindings = {
   readonly access: Access;
   readonly notifier: Notifier;
   readonly controlled: boolean;
+  readonly listen: ResolvedListen | null;
   readonly spec: ControlSpec;
   readonly displayPath: string;
 };
@@ -107,6 +117,24 @@ function findNode(
   return node;
 }
 
+/** Resolves a listen option, warning and falling back to every frame if `fps` is invalid. */
+function resolveListen(
+  option: ListenOption | undefined,
+  displayPath: string,
+): ResolvedListen | null {
+  if (!option) return null;
+  if (option === true) return {};
+
+  const { fps } = option;
+  if (fps === undefined) return {};
+  if (Number.isFinite(fps) && fps > 0) return { fps };
+
+  warnOnce(
+    `"${displayPath}": \`listen.fps\` must be greater than 0, syncing every frame.`,
+  );
+  return {};
+}
+
 /** Returns the latest ControlNode at `path`, or null. */
 function controlAt(
   getRoot: () => Schema,
@@ -134,59 +162,101 @@ function createColorSlot(
   return null;
 }
 
-/** Registers a control and tracks external value changes when controlled. */
+/** Registers a control and wires controlled sync or frame-loop listening. */
 function registerControl<T>(
   ctx: MountContext,
+  access: Access,
   controlled: boolean,
+  listen: ResolvedListen | null,
   notifier: Notifier,
+  displayPath: string,
   slot: Slot<T>,
   create: (slot: Slot<T>) => ControlHandle<T>,
 ): void {
-  if (!controlled) {
+  if (!controlled && listen === null) {
     const handle = create(slot);
     ctx.disposers.push(handle.dispose);
     return;
   }
 
-  // Track the last value so sync() only pushes external changes back to the editor
+  // Track the last value so we only push when the value actually changes
   let lastValue = slot.get();
   const trackedSlot: Slot<T> = {
     get: () => slot.get(),
     set: (next) => {
-      lastValue = next;
       slot.set(next);
+      // Controlled values update on the next render. Target values update immediately
+      lastValue = controlled ? next : slot.get();
     },
   };
 
   const handle = create(trackedSlot);
   ctx.disposers.push(handle.dispose);
 
-  ctx.syncers.push(() => {
-    if (notifier.pending()) return;
+  const pushIfChanged = () => {
+    if (notifier.pending() || access.get() === undefined) return;
 
     const next = slot.get();
     if (Object.is(next, lastValue)) return;
 
     lastValue = next;
     handle.push(next);
-  });
+  };
+
+  if (controlled) {
+    ctx.syncers.push(pushIfChanged);
+    return;
+  }
+
+  const poll = () => {
+    if (handle.isBusy()) return;
+    try {
+      pushIfChanged();
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      warnOnce(`"${displayPath}": listen failed: ${detail}`);
+    }
+  };
+
+  const tick =
+    listen?.fps !== undefined ? throttleTick(poll, listen.fps) : poll;
+  ctx.disposers.push(subscribeFrame(tick));
 }
 
-/** Mounts a `typedSlot`-backed control (select, number, boolean, or text). */
+/** Creates a typed slot and registers the control. */
 function mountTyped<T>(
   bindings: ControlBindings,
   guard: (value: unknown) => value is T,
   fallback: T,
   create: (slot: Slot<T>) => ControlHandle<T>,
 ): void {
-  const { ctx, access, notifier, controlled, displayPath } = bindings;
+  const { ctx, access, notifier, controlled, listen, displayPath } = bindings;
   const slot = typedSlot(access, guard, fallback, displayPath, notifier.notify);
-  registerControl(ctx, controlled, notifier, slot, create);
+  registerControl(
+    ctx,
+    access,
+    controlled,
+    listen,
+    notifier,
+    displayPath,
+    slot,
+    create,
+  );
 }
 
 /** Mounts a vector control as a subfolder with one numeric control per defined axis. */
 function mountVector(bindings: ControlBindings, value: VectorLike): void {
-  const { ctx, group, node, access, notifier, controlled, spec } = bindings;
+  const {
+    ctx,
+    group,
+    node,
+    access,
+    notifier,
+    controlled,
+    listen,
+    spec,
+    displayPath,
+  } = bindings;
   const { min, max, step } = node;
 
   const folder = ctx.adapter.acquireFolder(group, spec.name, {
@@ -197,14 +267,22 @@ function mountVector(bindings: ControlBindings, value: VectorLike): void {
   for (const axis of AXES) {
     if (!isNumber(value[axis])) continue;
     const slot = axisSlot(access, axis, notifier.notify);
-    registerControl(ctx, controlled, notifier, slot, (s) =>
-      ctx.adapter.addNumber(folder.group, s, {
-        name: node.labels?.[axis] ?? axis,
-        info: spec.info,
-        min,
-        max,
-        step,
-      }),
+    registerControl(
+      ctx,
+      access,
+      controlled,
+      listen,
+      notifier,
+      displayPath,
+      slot,
+      (s) =>
+        ctx.adapter.addNumber(folder.group, s, {
+          name: node.labels?.[axis] ?? axis,
+          info: spec.info,
+          min,
+          max,
+          step,
+        }),
     );
   }
 }
@@ -216,6 +294,7 @@ function mountControl(
   label: string,
   displayPath: string,
   resolve: Resolve,
+  inheritedListen: ResolvedListen | null,
 ): void {
   const node = resolve();
   if (node === null) return;
@@ -244,6 +323,12 @@ function mountControl(
   const notifier = createNotifier(resolve, displayPath);
   ctx.disposers.push(notifier.cancel);
 
+  const listen = controlled
+    ? null
+    : node.listen === undefined
+      ? inheritedListen
+      : resolveListen(node.listen, displayPath);
+
   const { min, max, step, info, options, color } = node;
   const spec: ControlSpec = { name: label, info };
   const bindings: ControlBindings = {
@@ -253,6 +338,7 @@ function mountControl(
     access,
     notifier,
     controlled,
+    listen,
     spec,
     displayPath,
   };
@@ -273,8 +359,15 @@ function mountControl(
 
   const colorInputSlot = createColorSlot(value, color, access, notifier.notify);
   if (colorInputSlot !== null) {
-    registerControl(ctx, controlled, notifier, colorInputSlot, (s) =>
-      adapter.addColor(group, s, spec),
+    registerControl(
+      ctx,
+      access,
+      controlled,
+      listen,
+      notifier,
+      displayPath,
+      colorInputSlot,
+      (s) => adapter.addColor(group, s, spec),
     );
     return;
   }
@@ -314,6 +407,7 @@ function mountSchema(
   group: Group,
   schema: Schema,
   path: readonly string[],
+  inheritedListen: ResolvedListen | null,
 ): void {
   for (const [key, node] of Object.entries(schema)) {
     const nodePath = [...path, key];
@@ -333,9 +427,18 @@ function mountSchema(
     }
 
     if (isFolderNode(node)) {
-      const folder = ctx.adapter.acquireFolder(group, key, node.options);
+      const folder = ctx.adapter.acquireFolder(group, key, {
+        collapsed: node.options?.collapsed,
+      });
       ctx.disposers.push(folder.dispose);
-      mountSchema(ctx, folder.group, node.children, nodePath);
+
+      const folderPath = formatPath(ctx.rootName, nodePath);
+      const folderListen =
+        node.options?.listen === undefined
+          ? inheritedListen
+          : resolveListen(node.options.listen, folderPath);
+
+      mountSchema(ctx, folder.group, node.children, nodePath, folderListen);
       continue;
     }
 
@@ -349,7 +452,7 @@ function mountSchema(
     }
 
     const resolve: Resolve = () => controlAt(ctx.getRoot, nodePath);
-    mountControl(ctx, group, key, displayPath, resolve);
+    mountControl(ctx, group, key, displayPath, resolve, inheritedListen);
   }
 }
 
@@ -359,6 +462,7 @@ export function mountControls(
   group: Group,
   getRoot: () => Schema,
   rootName?: string,
+  listen?: ListenOption,
 ): MountedControls {
   const ctx: MountContext = {
     adapter,
@@ -367,9 +471,10 @@ export function mountControls(
     disposers: [],
     syncers: [],
   };
+  const rootListen = resolveListen(listen, rootName ?? "Inspector");
 
   withRollback(
-    () => mountSchema(ctx, group, getRoot(), []),
+    () => mountSchema(ctx, group, getRoot(), [], rootListen),
     () => disposeAll(ctx.disposers),
     "mount error",
   );
@@ -391,13 +496,13 @@ export function mountInspectorControls(
   renderer: WebGPURenderer,
   name: string,
   getRoot: () => Schema,
-  options?: RootOptions,
+  options?: MountOptions,
 ): MountedControls {
   const adapter = InspectorAdapter.forRenderer(renderer);
-  const root = adapter.acquireRoot(name, options);
+  const root = adapter.acquireRoot(name, { collapsed: options?.collapsed });
 
   const controls = withRollback(
-    () => mountControls(adapter, root.group, getRoot, name),
+    () => mountControls(adapter, root.group, getRoot, name, options?.listen),
     () => root.dispose(),
     "mount error",
   );

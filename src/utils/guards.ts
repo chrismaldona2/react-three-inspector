@@ -96,21 +96,21 @@ export function isActionNode(node: SchemaNode | undefined): node is ActionNode {
   return typeof node === "function" || isActionConfig(node);
 }
 
-/** @internal Returns the click handler of a bare function or `ActionConfig` node. */
+/** @internal Returns the callback for an action node. */
 export function actionOf(node: ActionNode): () => void {
   return typeof node === "function" ? node : node.onClick;
 }
 
 /** @internal */
 export function isFolderNode(node: SchemaNode | undefined): node is FolderNode {
-  return node !== undefined && "isFolder" in node && node.isFolder === true;
+  return isRecord(node) && "isFolder" in node && node.isFolder === true;
 }
 
 /** @internal */
 export function isControlNode(
   node: SchemaNode | undefined,
 ): node is ControlNode {
-  return node !== undefined && !isActionNode(node) && !isFolderNode(node);
+  return isRecord(node) && !isActionNode(node) && !isFolderNode(node);
 }
 
 /** @internal */

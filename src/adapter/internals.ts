@@ -25,6 +25,21 @@ type RuntimeGroup = Group & {
   readonly parameters: ParametersTab;
 };
 
+/** @internal Runtime shape of a Three.js Inspector Value editor (fills gaps in `@types/three`). */
+export type InspectorEditor<T = unknown> = {
+  readonly domElement: HTMLElement;
+  name(label: string): unknown;
+  info(text: string): unknown;
+  show(): unknown;
+  hide(): unknown;
+  getValue(): T;
+  setValue(value: T): unknown;
+  addEventListener(
+    type: "change",
+    listener: (event: { value: T }) => void,
+  ): void;
+};
+
 /** Checks whether `value` has the `parent` and `remove` shape of an Inspector item node. */
 function isItemNode(value: unknown): value is ItemNode {
   if (!isRecord(value) || typeof value.remove !== "function") return false;

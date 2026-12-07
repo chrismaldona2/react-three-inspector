@@ -61,7 +61,7 @@ export type NumberOptions = {
   readonly step?: number;
 };
 
-/** Controls frame-loop synchronization from target values back to the inspector UI. */
+/** Synchronizes external target changes back to the inspector. */
 export type ListenOption = boolean | { readonly fps?: number };
 
 /** Options for configuring a folder in the inspector. */
@@ -69,7 +69,7 @@ export type FolderOptions = {
   /** Starts the folder collapsed. Applied only when the folder is first created. */
   readonly collapsed?: boolean;
 
-  /** Shows or hides this folder's controls and pauses listening. Reactive without `deps`. Defaults to `true`. */
+  /** Shows or hides the folder without unmounting it, and pauses listening while hidden. Defaults to `true`. */
   readonly enabled?: boolean;
 
   /** Default `listen` setting inherited by target-bound controls inside this folder. Frozen at mount. */
@@ -125,13 +125,13 @@ export type FolderNode = {
   readonly options?: FolderOptions;
 };
 
-type ControlOnlyKeys = Exclude<keyof TargetNode, "enabled" | "info">;
-
 export type ActionConfig = {
-  readonly [K in ControlOnlyKeys]?: never;
-} & {
   readonly onClick: () => void;
+
+  /** Shows or hides the button without unmounting it. Defaults to `true`. */
   readonly enabled?: boolean;
+
+  /** Tooltip text shown on the button. */
   readonly info?: string;
 };
 
@@ -172,7 +172,7 @@ type Config<V> = {
   /** Delay in milliseconds before invoking `onChange`. */
   readonly debounce?: number;
 
-  /** Shows or hides the control and pauses listening when false. Reactive without `deps`. Defaults to `true`. */
+  /** Shows or hides the control without unmounting it, and pauses listening while hidden. Defaults to `true`. */
   readonly enabled?: boolean;
 
   onChange?(value: V): void;
@@ -214,32 +214,41 @@ type ResolveValue<T, P> = [T] extends [ControlledValue]
       : SelfValue<Unwrap<T>>
     : PropertyValue<Unwrap<T>, DefinedKey<P>>;
 
+type TargetConstraints = {
+  readonly value?: never;
+  readonly listen?: ListenOption;
+};
+
 /** Enforces valid `target`/`property`/`value` combinations per entry. */
-type ControlConstraints<T> = T extends ControlledValue
+type ControlConstraints<T> = [T] extends [ControlledValue]
   ? {
       readonly target?: never;
       readonly property?: never;
       readonly listen?: never;
     }
-  : [SelfValue<Unwrap<T>>] extends [never]
-    ? {
-        readonly property: EditableKeys<Unwrap<T>>;
-        readonly value?: never;
-        readonly listen?: ListenOption;
-      }
-    : {
-        readonly property?: EditableKeys<Unwrap<T>>;
-        readonly value?: never;
-        readonly listen?: ListenOption;
-      };
+  : TargetConstraints &
+      ([SelfValue<Unwrap<T>>] extends [never]
+        ? { readonly property: EditableKeys<Unwrap<T>> }
+        : { readonly property?: EditableKeys<Unwrap<T>> });
+
+type IsActionFn<T> = [T] extends [never]
+  ? false
+  : [T] extends [() => void]
+    ? true
+    : false;
 
 type SchemaEntry<T, P> =
+  | (IsActionFn<NoInfer<T>> extends true
+      ? never
+      : {
+          readonly target?: T;
+          readonly value?: T & ControlledValue;
+        } & NoInfer<Config<ResolveValue<T, P>>> &
+          NoInfer<ControlConstraints<T>>)
   | ({
-      readonly target?: T;
-      readonly value?: T & ControlledValue;
-    } & NoInfer<Config<ResolveValue<T, P>>> &
-      NoInfer<ControlConstraints<T>>)
-  | (unknown extends NoInfer<T> ? FolderNode | ActionNode : never);
+      readonly onClick: T;
+    } & NoInfer<ActionConfig & { readonly property?: never }>)
+  | (unknown extends NoInfer<T> ? FolderNode | (() => void) : never);
 
 export type SchemaOf<T extends Record<string, unknown>, P extends object> = {
   readonly [K in keyof T]: SchemaEntry<T[K], K extends keyof P ? P[K] : never>;
