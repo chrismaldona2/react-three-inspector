@@ -15,6 +15,7 @@ import {
   isVector,
   isWebGPURenderer,
 } from "../../src/utils/guards";
+import type { SchemaNode } from "../../src/types";
 
 describe("guards", () => {
   it("isRecord", () => {
@@ -100,6 +101,9 @@ describe("guards", () => {
     expect(isActionConfig(action)).toBe(false);
     expect(isActionConfig(targetNode)).toBe(false);
     expect(isActionConfig(undefined)).toBe(false);
+    expect(isActionConfig({ onClick: "x" } as unknown as SchemaNode)).toBe(
+      false,
+    );
 
     expect(isActionNode(action)).toBe(true);
     expect(isActionNode(actionConfig)).toBe(true);

@@ -15,6 +15,7 @@ import type { Inspector } from "three/addons/inspector/Inspector.js";
 import { Parameters } from "three/addons/inspector/tabs/Parameters.js";
 import type { WebGPURenderer } from "three/webgpu";
 import { assertRuntimeGroup } from "../../src/adapter/internals";
+import { resetFrameLoop } from "../../src/utils/frame-loop";
 
 function fakeGroup(): Group {
   return {} as Group;
@@ -27,6 +28,7 @@ type FakeControl = {
   action?: () => void;
   spec?: ControlSpec;
   pushed: unknown[];
+  busy: boolean;
   disposed: boolean;
 };
 
@@ -45,6 +47,7 @@ function createFakeAdapter() {
       slot: slot as Slot<unknown>,
       spec,
       pushed: [],
+      busy: false,
       disposed: false,
     };
     controls.push(entry);
@@ -52,6 +55,7 @@ function createFakeAdapter() {
       push: (value) => {
         entry.pushed.push(value);
       },
+      isBusy: () => entry.busy,
       dispose: () => {
         entry.disposed = true;
       },
@@ -76,6 +80,7 @@ function createFakeAdapter() {
         action: run,
         pushed: [],
         disposed: false,
+        busy: false,
       };
       controls.push(entry);
       return () => {
@@ -109,11 +114,12 @@ function createFakeRenderer() {
   };
 }
 
-describe("mountControls", () => {
-  afterEach(() => {
-    vi.useRealTimers();
-  });
+afterEach(() => {
+  resetFrameLoop();
+  vi.useRealTimers();
+});
 
+describe("mountControls", () => {
   it("mounts every supported control type, nested folders, vectors, and actions", () => {
     const { adapter, controls, folders } = createFakeAdapter();
     const state = {
@@ -341,6 +347,7 @@ describe("mountControls", () => {
     const disposeSpy = vi.fn();
     vi.spyOn(adapter, "addNumber").mockReturnValue({
       push: () => {},
+      isBusy: () => false,
       dispose: disposeSpy,
     });
 
@@ -536,5 +543,301 @@ describe("mountInspectorControls", () => {
 
     const group = getGroup();
     expect(group.parameters.groups).not.toContain(group);
+  });
+
+  it("syncs external target mutations to real editors when listen is enabled", () => {
+    vi.useFakeTimers();
+    const { renderer, getGroup } = createFakeRenderer();
+    const state = { speed: 1 };
+    const onChange = vi.fn();
+
+    const mounted = mountInspectorControls(
+      renderer,
+      "LiveBox",
+      () => ({
+        speed: { target: state, property: "speed", onChange },
+      }),
+      { listen: true },
+    );
+
+    const input = getGroup().paramList.domElement.querySelector("input");
+    if (!(input instanceof HTMLInputElement))
+      throw new Error("Expected input element");
+
+    state.speed = 7;
+    vi.advanceTimersToNextFrame();
+
+    expect(input.value).toBe("7");
+    expect(onChange).not.toHaveBeenCalled();
+
+    mounted.dispose();
+  });
+});
+
+describe("listen", () => {
+  it("pushes external target changes on animation frames and stops on dispose", () => {
+    vi.useFakeTimers();
+    const { adapter, controls } = createFakeAdapter();
+    const state = { speed: 1 };
+
+    const mounted = mountControls(adapter, fakeGroup(), () => ({
+      speed: { target: state, property: "speed", listen: true },
+    }));
+
+    // Unchanged target does not push
+    vi.advanceTimersToNextFrame();
+    expect(controls[0].pushed).toEqual([]);
+
+    // External change pushes once
+    state.speed = 5;
+    vi.advanceTimersToNextFrame();
+    vi.advanceTimersToNextFrame();
+    expect(controls[0].pushed).toEqual([5]);
+
+    // User edit updates tracked value without echoing back
+    controls[0].slot?.set(8);
+    vi.advanceTimersToNextFrame();
+    expect(controls[0].pushed).toEqual([5]);
+
+    // Stops after dispose
+    mounted.dispose();
+    state.speed = 99;
+    vi.advanceTimersToNextFrame();
+    expect(controls[0].pushed).toEqual([5]);
+  });
+
+  it("pauses pushing while the control is busy and catches up once idle", () => {
+    vi.useFakeTimers();
+    const { adapter, controls } = createFakeAdapter();
+    const state = { speed: 1 };
+
+    const mounted = mountControls(adapter, fakeGroup(), () => ({
+      speed: { target: state, property: "speed", listen: true },
+    }));
+
+    controls[0].busy = true;
+    state.speed = 10;
+    vi.advanceTimersToNextFrame();
+    expect(controls[0].pushed).toEqual([]);
+
+    controls[0].busy = false;
+    vi.advanceTimersToNextFrame();
+    expect(controls[0].pushed).toEqual([10]);
+
+    mounted.dispose();
+  });
+
+  it("throttles polling when listen.fps is set", () => {
+    vi.useFakeTimers();
+    const { adapter, controls } = createFakeAdapter();
+    const state = { speed: 1 };
+
+    const mounted = mountControls(adapter, fakeGroup(), () => ({
+      speed: { target: state, property: "speed", listen: { fps: 10 } },
+    }));
+
+    // First frame runs immediately
+    state.speed = 2;
+    vi.advanceTimersToNextFrame();
+    expect(controls[0].pushed).toEqual([2]);
+
+    // Next frame (~16ms later) is throttled
+    state.speed = 3;
+    vi.advanceTimersToNextFrame();
+    expect(controls[0].pushed).toEqual([2]);
+
+    // After 100ms, throttled tick fires
+    vi.advanceTimersByTime(100);
+    expect(controls[0].pushed).toEqual([2, 3]);
+
+    mounted.dispose();
+  });
+
+  it("inherits listen from hook and folders, and allows opting out with false", () => {
+    vi.useFakeTimers();
+    const { adapter, controls } = createFakeAdapter();
+    const state = { a: 1, b: 1, c: 1, d: 1 };
+
+    const mounted = mountControls(
+      adapter,
+      fakeGroup(),
+      () => ({
+        fromHook: { target: state, property: "a" },
+        optOut: { target: state, property: "b", listen: false },
+        mutedFolder: {
+          isFolder: true,
+          options: { listen: false },
+          children: {
+            muted: { target: state, property: "c" },
+            optIn: { target: state, property: "d", listen: true },
+          },
+        },
+      }),
+      "Root",
+      true,
+    );
+
+    state.a = 2;
+    state.b = 2;
+    state.c = 2;
+    state.d = 2;
+    vi.advanceTimersToNextFrame();
+
+    expect(controls.find((c) => c.name === "fromHook")?.pushed).toEqual([2]);
+    expect(controls.find((c) => c.name === "optOut")?.pushed).toEqual([]);
+    expect(controls.find((c) => c.name === "muted")?.pushed).toEqual([]);
+    expect(controls.find((c) => c.name === "optIn")?.pushed).toEqual([2]);
+
+    mounted.dispose();
+  });
+
+  it("listens to each axis of a vector control", () => {
+    vi.useFakeTimers();
+    const { adapter, controls } = createFakeAdapter();
+    const pos = { x: 0, y: 0, z: 0 };
+
+    const mounted = mountControls(adapter, fakeGroup(), () => ({
+      pos: { target: pos, listen: true },
+    }));
+
+    pos.x = 3;
+    pos.z = -1;
+    vi.advanceTimersToNextFrame();
+
+    expect(controls.find((c) => c.name === "x")?.pushed).toEqual([3]);
+    expect(controls.find((c) => c.name === "y")?.pushed).toEqual([]);
+    expect(controls.find((c) => c.name === "z")?.pushed).toEqual([-1]);
+
+    mounted.dispose();
+  });
+
+  it("warns once and falls back to every frame on invalid listen.fps", () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { adapter, controls } = createFakeAdapter();
+    const state = { speed: 1 };
+
+    const mounted = mountControls(
+      adapter,
+      fakeGroup(),
+      () => ({
+        speed: { target: state, property: "speed", listen: { fps: 0 } },
+      }),
+      "InvalidFps",
+    );
+
+    expect(warn).toHaveBeenCalledTimes(1);
+
+    state.speed = 4;
+    vi.advanceTimersToNextFrame();
+    expect(controls[0].pushed).toEqual([4]);
+
+    mounted.dispose();
+  });
+
+  it("makes zero push calls across 100 listening controls when nothing changes", () => {
+    vi.useFakeTimers();
+    const { adapter, controls } = createFakeAdapter();
+    const state: Record<string, number> = {};
+    const schema: Record<
+      string,
+      { target: Record<string, number>; property: string; listen: true }
+    > = {};
+
+    for (let i = 0; i < 100; i++) {
+      const key = `k${i}`;
+      state[key] = i;
+      schema[key] = { target: state, property: key, listen: true };
+    }
+
+    const mounted = mountControls(adapter, fakeGroup(), () => schema);
+
+    vi.advanceTimersToNextFrame();
+    vi.advanceTimersToNextFrame();
+
+    expect(controls).toHaveLength(100);
+    expect(controls.every((c) => c.pushed.length === 0)).toBe(true);
+
+    mounted.dispose();
+  });
+
+  it("warns only once when hook-level listen.fps is invalid across multiple controls", () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { adapter } = createFakeAdapter();
+    const state = { a: 1, b: 2, c: 3 };
+
+    const mounted = mountControls(
+      adapter,
+      fakeGroup(),
+      () => ({
+        a: { target: state, property: "a" },
+        b: { target: state, property: "b" },
+        c: { target: state, property: "c" },
+      }),
+      "HookInvalidFps",
+      { fps: 0 },
+    );
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    mounted.dispose();
+  });
+
+  it("warns once with the control path if reading a listened target throws", () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { adapter } = createFakeAdapter();
+    let shouldThrow = false;
+    const state = {
+      get speed() {
+        if (shouldThrow) throw new Error("read failed");
+        return 1;
+      },
+      set speed(_v: number) {},
+    };
+
+    const mounted = mountControls(
+      adapter,
+      fakeGroup(),
+      () => ({
+        speed: { target: state, property: "speed", listen: true },
+      }),
+      "ThrowPath",
+    );
+
+    shouldThrow = true;
+    vi.advanceTimersToNextFrame();
+    vi.advanceTimersToNextFrame();
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain("ThrowPath/speed");
+
+    mounted.dispose();
+  });
+
+  it("skips pushing and does not warn when a ref target becomes null", () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { adapter, controls } = createFakeAdapter();
+    const ref: { current: { speed: number } | null } = {
+      current: { speed: 5 },
+    };
+
+    const mounted = mountControls(adapter, fakeGroup(), () => ({
+      speed: { target: ref, property: "speed", listen: true },
+    }));
+
+    ref.current = null;
+    vi.advanceTimersToNextFrame();
+
+    expect(controls[0].pushed).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
+
+    // Resumes once the ref is populated again
+    ref.current = { speed: 9 };
+    vi.advanceTimersToNextFrame();
+    expect(controls[0].pushed).toEqual([9]);
+
+    mounted.dispose();
   });
 });

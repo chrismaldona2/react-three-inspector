@@ -328,9 +328,14 @@ describe("useInspectorControls type inference", () => {
         listen: { fps: "10" },
       },
       badActionOption: {
-        // @ts-expect-error listen is not valid on action configs
         onClick: () => {},
+        // @ts-expect-error listen is not valid on action configs
         listen: true,
+      },
+      badActionMin: {
+        onClick: () => {},
+        // @ts-expect-error min is not valid on action configs
+        min: 0,
       },
       badFolderDeps: folder(
         { inner: { target: state, property: "speed" } },

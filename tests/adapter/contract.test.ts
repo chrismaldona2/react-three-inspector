@@ -7,36 +7,28 @@ import {
   removeEditor,
   removeFolder,
   removeRoot,
+  type InspectorEditor,
 } from "../../src/adapter/internals";
 import type { Group } from "../../src/internal-types";
 import { isWebGPURenderer } from "../../src/utils/guards";
 
-// @types/three currently omits domElement, getValue, setValue, and the "change" event on base Value
-type RuntimeEditor = {
-  domElement: HTMLElement;
-  show(): unknown;
-  hide(): unknown;
-  getValue(): unknown;
-  setValue(value: unknown): unknown;
-  addEventListener(
-    type: "change",
-    listener: (event: { value: unknown }) => void,
-  ): void;
-};
+type Fixture = ReturnType<typeof createFixture>;
 
-type Proxy = ReturnType<typeof createProxy>;
-type EditorMaker = readonly [string, (group: Group, proxy: Proxy) => unknown];
+type EditorMaker = readonly [
+  string,
+  (group: Group, fixture: Fixture) => unknown,
+];
 
 function createRoot(): Group {
   return new Parameters({} as string).createGroup("ContractRoot");
 }
 
-function createProxy() {
+function createFixture() {
   return { n: 0.5, s: "a", c: 0xff0000, b: true, t: "x", f: () => {} };
 }
 
-function asEditor(editor: unknown): RuntimeEditor {
-  return editor as RuntimeEditor;
+function asEditor(editor: unknown): InspectorEditor {
+  return editor as InspectorEditor;
 }
 
 const editorMakers: readonly EditorMaker[] = [
@@ -97,7 +89,7 @@ describe("three.js editor & group visibility / listen contract", () => {
       const root = createRoot();
       assertRuntimeGroup(root);
 
-      const editor = asEditor(make(root, createProxy()));
+      const editor = asEditor(make(root, createFixture()));
       expect(editor.domElement).toBeInstanceOf(HTMLElement);
 
       const entry = root.objects.find((o) => o.editor === editor);
@@ -131,7 +123,7 @@ describe("three.js editor & group visibility / listen contract", () => {
 
   it("editor.setValue() dispatches change synchronously", () => {
     const root = createRoot();
-    const editor = asEditor(root.add(createProxy(), "n"));
+    const editor = asEditor(root.add(createFixture(), "n"));
 
     const seen: unknown[] = [];
     editor.addEventListener("change", (e) => seen.push(e.value));
@@ -140,9 +132,10 @@ describe("three.js editor & group visibility / listen contract", () => {
     expect(seen).toEqual([3]);
   });
 
+  // Browsers snap range inputs to step (jsdom doesn't), so `listen` never diffs against `getValue()`
   it("slider reads getValue() from its range input", () => {
     const root = createRoot();
-    const slider = asEditor(root.add(createProxy(), "n", 0, 1, 0.1));
+    const slider = asEditor(root.add(createFixture(), "n", 0, 1, 0.1));
 
     const range = slider.domElement.querySelector('input[type="range"]');
     if (!(range instanceof HTMLInputElement))
@@ -155,7 +148,7 @@ describe("three.js editor & group visibility / listen contract", () => {
 
   it("select.setValue() with an unknown value yields undefined", () => {
     const root = createRoot();
-    const select = asEditor(root.add(createProxy(), "s", ["a", "b"]));
+    const select = asEditor(root.add(createFixture(), "s", ["a", "b"]));
 
     select.setValue("zzz");
     expect(select.getValue()).toBeUndefined();
@@ -163,7 +156,7 @@ describe("three.js editor & group visibility / listen contract", () => {
 
   it("editor.domElement.contains(document.activeElement) detects focus", () => {
     const root = createRoot();
-    const editor = asEditor(root.add(createProxy(), "t"));
+    const editor = asEditor(root.add(createFixture(), "t"));
 
     document.body.append(editor.domElement);
     try {

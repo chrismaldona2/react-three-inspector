@@ -11,13 +11,15 @@ import type {
 import { depsKey } from "./utils/deps-key";
 import { logError } from "./utils/log";
 import { useWebGPURenderer } from "./utils/renderer";
-import type { MountedControls } from "./internal-types";
+import type { MountedControls, MountOptions } from "./internal-types";
+
+type MountState = MountOptions & { readonly schema: Schema };
 
 // Loads the mount module on demand
 function mountLazily(
   renderer: WebGPURenderer,
   name: string,
-  getState: () => { readonly schema: Schema; readonly collapsed?: boolean },
+  getState: () => MountState,
 ): MountedControls {
   let cancelled = false;
   let controls: MountedControls | null = null;
@@ -25,13 +27,12 @@ function mountLazily(
   import("./core/mount")
     .then(({ mountInspectorControls }) => {
       if (cancelled) return;
+      const { collapsed, listen } = getState();
       controls = mountInspectorControls(
         renderer,
         name,
         () => getState().schema,
-        {
-          collapsed: getState().collapsed,
-        },
+        { collapsed, listen },
       );
     })
     .catch((error) => {
@@ -74,14 +75,19 @@ export function useInspectorControls<
   const enabled = useInspectorEnabled() && (options?.enabled ?? true);
   const renderer = useWebGPURenderer(enabled);
   const collapsed = options?.collapsed;
+  const listen = options?.listen;
   const remountKey = depsKey(options?.deps);
 
-  const latest = useRef({ schema: schema as Schema, collapsed });
+  const latest = useRef<MountState>({
+    schema: schema as Schema,
+    collapsed,
+    listen,
+  });
   const mounted = useRef<MountedControls | null>(null);
 
   // Commit latest schema before mount or sync effects read it
   useEffect(() => {
-    latest.current = { schema: schema as Schema, collapsed };
+    latest.current = { schema: schema as Schema, collapsed, listen };
   });
 
   // Mount controls
