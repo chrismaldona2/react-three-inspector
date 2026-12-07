@@ -24,11 +24,21 @@ export type ControlSpec = {
   readonly info?: string;
 };
 
+/** @internal Shared visibility and cleanup handle for mounted nodes. */
+export type NodeHandle = {
+  readonly setVisible: (visible: boolean) => void;
+  readonly dispose: Dispose;
+};
+
+/** @internal Handle for a shared root or folder group. */
+export type GroupHandle = NodeHandle & {
+  readonly group: Group;
+};
+
 /** @internal Controls a mounted editor. */
-export type ControlHandle<T> = {
+export type ControlHandle<T> = NodeHandle & {
   readonly push: (value: T) => void;
   readonly isBusy: () => boolean;
-  readonly dispose: Dispose;
 };
 
 /** @internal Handle for syncing and disposing a mounted schema. */

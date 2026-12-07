@@ -342,6 +342,22 @@ describe("useInspectorControls type inference", () => {
         // @ts-expect-error deps is only valid on hook options, not folder()
         { deps: [] },
       ),
+      badControlEnabled: {
+        target: state,
+        property: "speed",
+        // @ts-expect-error enabled must be a boolean
+        enabled: "yes",
+      },
+      badActionEnabled: {
+        onClick: () => {},
+        // @ts-expect-error enabled must be a boolean
+        enabled: "yes",
+      },
+      badFolderEnabled: folder(
+        { inner: { target: state, property: "speed" } },
+        // @ts-expect-error enabled must be a boolean
+        { enabled: "yes" },
+      ),
     });
   });
 });

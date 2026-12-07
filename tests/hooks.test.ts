@@ -323,13 +323,13 @@ describe("useInspectorControls", () => {
     expect(disposeMock).toHaveBeenCalledTimes(1);
   });
 
-  it("forwards renderer, name, collapsed, and a live schema getter to mount", async () => {
+  it("forwards renderer, name, collapsed, listen, and a live schema getter to mount", async () => {
     const { rerender } = renderHook(
       ({ speed }: { speed: number }) =>
         useInspectorControls(
           "Box",
           { speed: { value: speed } },
-          { collapsed: true },
+          { collapsed: true, listen: { fps: 15 } },
         ),
       { initialProps: { speed: 1 } },
     );
@@ -342,7 +342,7 @@ describe("useInspectorControls", () => {
       .calls[0] as [unknown, string, () => unknown, unknown];
     expect(renderer).toBe(webgpuRenderer);
     expect(name).toBe("Box");
-    expect(options).toEqual({ collapsed: true });
+    expect(options).toEqual({ collapsed: true, listen: { fps: 15 } });
 
     expect(getRoot()).toEqual({ speed: { value: 1 } });
     rerender({ speed: 2 });
@@ -415,5 +415,49 @@ describe("useInspectorControls", () => {
     await vi.dynamicImportSettled();
 
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("cancels a pending lazy mount if name changes before the import resolves", async () => {
+    const state = { speed: 1 };
+    const { rerender } = renderHook(
+      ({ name }: { name: string }) =>
+        useInspectorControls(name, {
+          speed: { target: state, property: "speed" },
+        }),
+      { initialProps: { name: "First" } },
+    );
+
+    rerender({ name: "Second" });
+    await vi.dynamicImportSettled();
+
+    expect(mountInspectorControlsMock).toHaveBeenCalledTimes(1);
+    expect(mountInspectorControlsMock.mock.calls[0][1]).toBe("Second");
+    expect(disposeMock).not.toHaveBeenCalled();
+  });
+
+  it("syncs per-node enabled changes without remounting", async () => {
+    const state = { speed: 1 };
+    const { rerender } = renderHook(
+      ({ show }: { show: boolean }) =>
+        useInspectorControls("Box", {
+          speed: { target: state, property: "speed", enabled: show },
+        }),
+      { initialProps: { show: true } },
+    );
+
+    await waitFor(() => {
+      expect(mountInspectorControlsMock).toHaveBeenCalledTimes(1);
+    });
+
+    const getRoot = mountInspectorControlsMock.mock.calls[0][2] as () => {
+      speed: { enabled: boolean };
+    };
+    expect(getRoot().speed.enabled).toBe(true);
+
+    rerender({ show: false });
+    expect(mountInspectorControlsMock).toHaveBeenCalledTimes(1);
+    expect(disposeMock).not.toHaveBeenCalled();
+    expect(syncMock).toHaveBeenCalled();
+    expect(getRoot().speed.enabled).toBe(false);
   });
 });
