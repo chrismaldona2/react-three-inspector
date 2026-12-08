@@ -4,7 +4,7 @@ import {
   applyNumberLimits,
   assertRuntimeGroup,
 } from "../../src/adapter/internals";
-import type { Group } from "../../src/internal-types";
+import type { InspectorGroup } from "../../src/internal-types";
 
 describe("versioned internal errors", () => {
   it.each([
@@ -26,7 +26,7 @@ describe("versioned internal errors", () => {
       },
     ],
   ])("assertRuntimeGroup throws for %s", (_label, fake) => {
-    expect(() => assertRuntimeGroup(fake as unknown as Group)).toThrow(
+    expect(() => assertRuntimeGroup(fake as InspectorGroup)).toThrow(
       UnsupportedThreeError,
     );
   });

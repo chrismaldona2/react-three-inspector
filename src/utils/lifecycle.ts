@@ -1,17 +1,20 @@
 import type { Dispose } from "../internal-types";
 import { logError } from "./log";
 
-/** @internal Wraps a disposer so it runs at most once. */
+/** @internal Wraps a disposer so it runs at most once, even if it throws. */
 export function once(fn: Dispose): Dispose {
-  let done = false;
+  let pending: Dispose | null = fn;
   return () => {
-    if (done) return;
-    done = true;
-    fn();
+    if (pending === null) return;
+
+    // Clear before invoking so re-entrant calls or throws still count as run and release the closure
+    const run = pending;
+    pending = null;
+    run();
   };
 }
 
-/** @internal Runs `run`, invoking `rollback` if it throws without masking the original error. */
+/** @internal Runs a synchronous `run` callback, invoking `rollback` if it throws. */
 export function withRollback<T>(
   run: () => T,
   rollback: () => void,
@@ -29,28 +32,43 @@ export function withRollback<T>(
   }
 }
 
-/**
- * @internal Runs all disposers in reverse order and empties the array.
- * Rethrows the first error and logs any others.
- */
+/** @internal Runs every disposer in reverse order, rethrowing the first error if any fail. */
 export function disposeAll(disposers: Dispose[]): void {
-  let firstError: unknown;
-  let hasError = false;
+  const errors: unknown[] = [];
+  let dispose: Dispose | undefined;
 
-  // Reverse order so child controls and subfolders go before their parent groups
-  for (let i = disposers.length - 1; i >= 0; i--) {
+  // Drain in reverse so child controls and subfolders clean up before parent groups
+  while ((dispose = disposers.pop())) {
     try {
-      disposers[i]();
+      dispose();
     } catch (error) {
-      if (!hasError) {
-        firstError = error;
-        hasError = true;
-      } else {
-        logError("Additional cleanup error:", error);
-      }
+      errors.push(error);
     }
   }
 
-  disposers.length = 0;
-  if (hasError) throw firstError;
+  for (let i = 1; i < errors.length; i++)
+    logError("Additional cleanup error:", errors[i]);
+
+  if (errors.length > 0) throw errors[0];
+}
+
+/** @internal Runs a callback once a lazy import resolves, returning a cancel function. */
+export function whenLoaded<M>(
+  load: Promise<M>,
+  onLoad: (module: M) => void,
+  errorLabel: string,
+): Dispose {
+  let cancelled = false;
+
+  load
+    .then((module) => {
+      if (!cancelled) onLoad(module);
+    })
+    .catch((error) => {
+      if (!cancelled) logError(errorLabel, error);
+    });
+
+  return () => {
+    cancelled = true;
+  };
 }

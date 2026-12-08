@@ -14,10 +14,10 @@ export type RgbLike = {
 export type VectorLike = {
   x: number;
   y: number;
-  z?: number;
-  w?: number;
+
+  /** Excludes `THREE.Quaternion`, which exposes x/y/z/w but cannot be edited as a vector. */
   readonly isQuaternion?: never;
-};
+} & ({ z?: number; w?: never } | { z: number; w: number });
 
 type ControlledValue = number | boolean | string;
 type DirectValue = RgbLike | VectorLike;
@@ -47,9 +47,16 @@ type EditableKeys<T> = {
   [K in keyof T]-?: [ValueOf<T[K]>] extends [never] ? never : K;
 }[keyof T];
 
-type Choice = string | number | boolean;
-type Choices<V> = readonly V[] | Readonly<Record<string, V>>;
-type AxisLabels = Partial<Record<"x" | "y" | "z" | "w", string>>;
+/** Primitive value types supported by dropdown select controls. */
+export type Choice = ControlledValue;
+
+/** Dropdown options as a value array or a `{ label: value }` map. */
+export type Choices<V> = readonly V[] | Readonly<Record<string, V>>;
+
+/** Supported vector axis keys. */
+export type Axis = "x" | "y" | "z" | "w";
+
+type AxisLabels = Partial<Record<Axis, string>>;
 
 /*
  * Control & Schema Definitions
@@ -61,7 +68,10 @@ export type NumberOptions = {
   readonly step?: number;
 };
 
-/** Synchronizes external target changes back to the inspector. */
+/**
+ * Synchronizes external target changes back to the inspector.
+ * Pass `true` to sync every animation frame, or `{ fps }` to throttle updates per second.
+ */
 export type ListenOption = boolean | { readonly fps?: number };
 
 /** Options for configuring a folder in the inspector. */
@@ -81,13 +91,13 @@ export type InspectorControlsOptions = {
   /** Mounts or unmounts the controls group when toggled. Defaults to `true`. */
   readonly enabled?: boolean;
 
-  /** Starts the root panel collapsed. Applied only when the panel is first created. */
+  /** Starts the root group collapsed. Read at mount time; pass `deps` to remount. */
   readonly collapsed?: boolean;
 
   /** Rebuilds controls when any dependency changes. */
   readonly deps?: readonly unknown[];
 
-  /** Default `listen` setting inherited by target-bound controls in this hook. Frozen at mount. */
+  /** Default `listen` setting for controls in this group. Read at mount time; pass `deps` to remount. */
   readonly listen?: ListenOption;
 };
 
@@ -146,25 +156,25 @@ export type Schema = Readonly<Record<string, SchemaNode>>;
  */
 
 /** Exposes an option type `X` only when `V` overlaps the supported value types `U`. */
-type Opt<V, U, X> = [Extract<V, U>] extends [never] ? never : X;
+type CompatibleOption<V, U, X> = [Extract<V, U>] extends [never] ? never : X;
 
 /** Type-checked mirror of `ControlConfig` that restricts options to compatible value types. */
 type Config<V> = {
-  readonly min?: Opt<V, number | VectorLike, number>;
-  readonly max?: Opt<V, number | VectorLike, number>;
-  readonly step?: Opt<V, number | VectorLike, number>;
+  readonly min?: CompatibleOption<V, number | VectorLike, number>;
+  readonly max?: CompatibleOption<V, number | VectorLike, number>;
+  readonly step?: CompatibleOption<V, number | VectorLike, number>;
 
   /** Custom labels for vector axes (`x`, `y`, `z`, `w`). */
-  readonly labels?: Opt<V, VectorLike, AxisLabels>;
+  readonly labels?: CompatibleOption<V, VectorLike, AxisLabels>;
 
   /** Whether the control's nested folder starts collapsed. */
-  readonly collapsed?: Opt<V, VectorLike, boolean>;
+  readonly collapsed?: CompatibleOption<V, VectorLike, boolean>;
 
   /** Available choices for rendering the control as a dropdown. */
-  readonly options?: Opt<V, Choice, Choices<Extract<V, Choice>>>;
+  readonly options?: CompatibleOption<V, Choice, Choices<Extract<V, Choice>>>;
 
   /** Overrides automatic color detection (`true` forces a color picker, `false` disables it). */
-  readonly color?: Opt<V, number | string, boolean>;
+  readonly color?: CompatibleOption<V, number | string, boolean>;
 
   /** Optional tooltip text shown on the control. */
   readonly info?: string;

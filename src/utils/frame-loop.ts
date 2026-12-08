@@ -1,46 +1,60 @@
 import type { Dispose } from "../internal-types";
 import { once } from "./lifecycle";
-import { warnOnce } from "./log";
+import { errorMessage, warnOnce } from "./log";
 
 /** @internal Runs once per animation frame with the current timestamp (ms). */
 export type FrameTick = (now: number) => void;
 
 const subscribers = new Set<FrameTick>();
+let snapshot: FrameTick[] | null = null;
 let rafId: number | null = null;
+
+function schedule(): void {
+  if (rafId === null) rafId = requestAnimationFrame(loop);
+}
+
+function cancelFrame(): void {
+  if (rafId === null) return;
+  cancelAnimationFrame(rafId);
+  rafId = null;
+}
 
 function loop(now: number): void {
   rafId = null;
 
-  for (const tick of [...subscribers]) {
+  // Iterate a snapshot so subscribing/unsuscribing mid-frame can't affect this pass
+  const ticks = (snapshot ??= [...subscribers]);
+  for (const tick of ticks) {
     // Skip if another callback removed it earlier in this frame
     if (!subscribers.has(tick)) continue;
 
     try {
       tick(now);
     } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      warnOnce(`frame subscriber error: ${detail}`);
+      warnOnce(
+        `frame subscriber error: ${errorMessage(error)}`,
+        "frame-loop:error",
+      );
     }
   }
 
-  if (subscribers.size > 0 && rafId === null) {
-    rafId = requestAnimationFrame(loop);
-  }
+  // No-op if a tick already subscribed and scheduled the next frame
+  if (subscribers.size > 0) schedule();
 }
 
-/** @internal Adds a callback to the shared `requestAnimationFrame` loop. */
+/**
+ * @internal Adds a callback to the shared `requestAnimationFrame` loop.
+ * Callbacks are stored in a `Set`, so each subscription must pass a unique function reference.
+ */
 export function subscribeFrame(tick: FrameTick): Dispose {
   subscribers.add(tick);
-  if (rafId === null) {
-    rafId = requestAnimationFrame(loop);
-  }
+  snapshot = null;
+  schedule();
 
   return once(() => {
     subscribers.delete(tick);
-    if (subscribers.size === 0 && rafId !== null) {
-      cancelAnimationFrame(rafId);
-      rafId = null;
-    }
+    snapshot = null;
+    if (subscribers.size === 0) cancelFrame();
   });
 }
 
@@ -51,6 +65,7 @@ export function throttleTick(fn: () => void, fps: number): FrameTick {
 
   return (now) => {
     if (now < nextAt) return;
+    // Advance from the previous slot to avoid drift, but resync if more than an interval behind
     nextAt = now - nextAt >= interval ? now + interval : nextAt + interval;
     fn();
   };
@@ -59,8 +74,6 @@ export function throttleTick(fn: () => void, fps: number): FrameTick {
 /** @internal Clears all subscribers and stops the loop. Used for test cleanup. */
 export function resetFrameLoop(): void {
   subscribers.clear();
-  if (rafId !== null) {
-    cancelAnimationFrame(rafId);
-    rafId = null;
-  }
+  snapshot = null;
+  cancelFrame();
 }

@@ -1,36 +1,28 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Inspector } from "three/addons/inspector/Inspector.js";
-import { Parameters } from "three/addons/inspector/tabs/Parameters.js";
 import type { WebGPURenderer } from "three/webgpu";
 import { ensureInspector, InspectorAdapter } from "../../src/adapter/inspector";
 import { assertRuntimeGroup } from "../../src/adapter/internals";
-import type { Group, Slot } from "../../src/internal-types";
+import type { InspectorGroup, Slot } from "../../src/internal-types";
+import { createFakeInspector, query } from "../helpers";
 
-function createTestAdapter(): InspectorAdapter {
-  const tab = new Parameters({} as string);
-  const fakeInspector = {
-    createParameters: (name: string) => tab.createGroup(name),
-  } as Inspector;
-
-  return InspectorAdapter.forInspector(fakeInspector);
+function createAdapter(): InspectorAdapter {
+  return InspectorAdapter.forInspector(createFakeInspector().inspector);
 }
 
-function queryEl<T extends HTMLElement>(
-  group: Group,
+function queryGroup<T extends Element>(
+  group: InspectorGroup,
   selector: string,
-  Ctor: new () => T,
 ): T {
   assertRuntimeGroup(group);
-  const el = group.paramList.domElement.querySelector(selector);
-  if (!(el instanceof Ctor)) throw new Error(`Expected ${selector}`);
-  return el;
+  return query<T>(group.paramList.domElement, selector);
 }
 
-function getInput(group: Group): HTMLInputElement {
-  return queryEl(group, "input", HTMLInputElement);
+function getInput(group: InspectorGroup): HTMLInputElement {
+  return queryGroup<HTMLInputElement>(group, "input");
 }
 
-function attachGroup(group: Group): () => void {
+function attachGroup(group: InspectorGroup): () => void {
   assertRuntimeGroup(group);
   const container = group.paramList.domElement.parentElement;
   if (!container) throw new Error("Expected group container element");
@@ -40,7 +32,7 @@ function attachGroup(group: Group): () => void {
 
 describe("InspectorAdapter", () => {
   it("shares a root group across multiple acquirers and removes it only after all dispose", () => {
-    const adapter = createTestAdapter();
+    const adapter = createAdapter();
 
     const first = adapter.acquireRoot("Shared");
     const second = adapter.acquireRoot("Shared");
@@ -63,7 +55,7 @@ describe("InspectorAdapter", () => {
   });
 
   it("shares nested folders by name and disposes them safely", () => {
-    const adapter = createTestAdapter();
+    const adapter = createAdapter();
     const root = adapter.acquireRoot("Root");
 
     const f1 = adapter.acquireFolder(root.group, "Transform");
@@ -77,7 +69,7 @@ describe("InspectorAdapter", () => {
   });
 
   it("does not re-enter the slot setter when push() updates an editor", () => {
-    const adapter = createTestAdapter();
+    const adapter = createAdapter();
     const root = adapter.acquireRoot("SyncGuard");
 
     let current = 1;
@@ -105,7 +97,7 @@ describe("InspectorAdapter", () => {
   });
 
   it("clamps min-only numbers and reverts non-finite input values", () => {
-    const adapter = createTestAdapter();
+    const adapter = createAdapter();
     const root = adapter.acquireRoot("NumberGuard");
 
     let current = 5;
@@ -140,7 +132,7 @@ describe("InspectorAdapter", () => {
   });
 
   it("mounts and disposes boolean, text, select, color, and action controls", () => {
-    const adapter = createTestAdapter();
+    const adapter = createAdapter();
     const root = adapter.acquireRoot("AllControls");
     assertRuntimeGroup(root.group);
 
@@ -186,7 +178,7 @@ describe("InspectorAdapter", () => {
   });
 
   it("clamps max-only numbers when a larger value is typed", () => {
-    const adapter = createTestAdapter();
+    const adapter = createAdapter();
     const root = adapter.acquireRoot("MaxOnlyGuard");
 
     let current = 5;
@@ -215,7 +207,7 @@ describe("InspectorAdapter", () => {
   });
 
   it("marks a control as busy while focused or dragging", () => {
-    const adapter = createTestAdapter();
+    const adapter = createAdapter();
     const root = adapter.acquireRoot("BusyGuard");
 
     let value = "hello";
@@ -251,7 +243,7 @@ describe("InspectorAdapter", () => {
   });
 
   it("does not mark checkboxes or sliders as busy on focus, only while dragging", () => {
-    const adapter = createTestAdapter();
+    const adapter = createAdapter();
     const root = adapter.acquireRoot("NonTextFocus");
 
     let flag = true;
@@ -269,15 +261,13 @@ describe("InspectorAdapter", () => {
 
     const detach = attachGroup(root.group);
     try {
-      const checkInput = queryEl(
+      const checkInput = queryGroup<HTMLInputElement>(
         root.group,
         'input[type="checkbox"]',
-        HTMLInputElement,
       );
-      const rangeInput = queryEl(
+      const rangeInput = queryGroup<HTMLInputElement>(
         root.group,
         'input[type="range"]',
-        HTMLInputElement,
       );
 
       checkInput.focus();
@@ -302,7 +292,7 @@ describe("InspectorAdapter", () => {
 
   it("clears dragging and removes window listeners when disposed mid-drag", () => {
     const removeSpy = vi.spyOn(window, "removeEventListener");
-    const adapter = createTestAdapter();
+    const adapter = createAdapter();
     const root = adapter.acquireRoot("MidDragDispose");
 
     let value = "hello";
@@ -328,7 +318,7 @@ describe("InspectorAdapter", () => {
   });
 
   it("ignores push() on select controls when the value is not in options", () => {
-    const adapter = createTestAdapter();
+    const adapter = createAdapter();
     const root = adapter.acquireRoot("SelectGuard");
 
     let mode = "a";
@@ -338,7 +328,7 @@ describe("InspectorAdapter", () => {
       { name: "mode", options: { A: "a", B: "b" } },
     );
 
-    const select = queryEl(root.group, "select", HTMLSelectElement);
+    const select = queryGroup<HTMLSelectElement>(root.group, "select");
     expect(select.value).toBe("A");
 
     handle.push("unknown");
@@ -352,7 +342,7 @@ describe("InspectorAdapter", () => {
   });
 
   it("votes on shared folder visibility across multiple acquirers and on dispose", () => {
-    const adapter = createTestAdapter();
+    const adapter = createAdapter();
     const root = adapter.acquireRoot("VotingRoot");
 
     const a = adapter.acquireFolder(root.group, "Shared");
@@ -393,7 +383,7 @@ describe("InspectorAdapter", () => {
 describe("addNumber option sanitizing", () => {
   function mount(limits: { min?: number; max?: number; step?: number }) {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const adapter = createTestAdapter();
+    const adapter = createAdapter();
     const root = adapter.acquireRoot("Sanitize");
 
     let current = 1;
@@ -401,15 +391,29 @@ describe("addNumber option sanitizing", () => {
       get: () => current,
       set: (v) => (current = v),
     };
-    adapter.addNumber(root.group, slot, { name: "n", ...limits });
+    const handle = adapter.addNumber(root.group, slot, {
+      name: "n",
+      ...limits,
+    });
 
-    const input = getInput(root.group);
-    return { warn, input, read: () => current };
+    return {
+      warn,
+      input: getInput(root.group),
+      read: () => current,
+      dispose: () => {
+        handle.dispose();
+        root.dispose();
+      },
+    };
   }
 
   function baseline() {
-    const { input } = mount({});
-    return { min: input.min, max: input.max, step: input.step };
+    const { input, dispose } = mount({});
+    try {
+      return { min: input.min, max: input.max, step: input.step };
+    } finally {
+      dispose();
+    }
   }
 
   it.each([
@@ -419,39 +423,55 @@ describe("addNumber option sanitizing", () => {
     ["-Infinity min", { min: -Infinity, max: 10 }],
   ])("warns once and ignores limits for %s", (_label, limits) => {
     const base = baseline();
-    const { warn, input, read } = mount(limits);
+    const { warn, input, read, dispose } = mount(limits);
 
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(input.min).toBe(base.min);
-    expect(input.max).toBe(base.max);
+    try {
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(input.min).toBe(base.min);
+      expect(input.max).toBe(base.max);
 
-    input.value = "999";
-    input.dispatchEvent(new Event("change"));
-    expect(read()).toBe(999);
-    input.value = "-999";
-    input.dispatchEvent(new Event("change"));
-    expect(read()).toBe(-999);
+      input.value = "999";
+      input.dispatchEvent(new Event("change"));
+      expect(read()).toBe(999);
+      input.value = "-999";
+      input.dispatchEvent(new Event("change"));
+      expect(read()).toBe(-999);
+    } finally {
+      dispose();
+    }
   });
 
   it.each([0, -1, NaN, Infinity])("warns once and ignores step %s", (step) => {
     const base = baseline();
-    const { warn, input } = mount({ step });
+    const { warn, input, dispose } = mount({ step });
 
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(input.step).toBe(base.step);
+    try {
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(input.step).toBe(base.step);
+    } finally {
+      dispose();
+    }
   });
 
   it("keeps valid bounds when only step is invalid", () => {
-    const { warn, input } = mount({ min: 0, max: 10, step: 0 });
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(input.min).toBe("0");
-    expect(input.max).toBe("10");
+    const { warn, input, dispose } = mount({ min: 0, max: 10, step: 0 });
+    try {
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(input.min).toBe("0");
+      expect(input.max).toBe("10");
+    } finally {
+      dispose();
+    }
   });
 
   it("applies a valid step without warning", () => {
-    const { warn, input } = mount({ step: 0.5 });
-    expect(warn).not.toHaveBeenCalled();
-    expect(input.step).toBe("0.5");
+    const { warn, input, dispose } = mount({ step: 0.5 });
+    try {
+      expect(warn).not.toHaveBeenCalled();
+      expect(input.step).toBe("0.5");
+    } finally {
+      dispose();
+    }
   });
 });
 
@@ -493,12 +513,24 @@ describe("ensureInspector", () => {
     },
   );
 
-  it("preserves an existing user-created Inspector", () => {
-    const existing = { createParameters: vi.fn() } as unknown as Inspector;
+  it("preserves an existing user-created Inspector and guards its DOM events", () => {
+    const domElement = document.createElement("div");
+    const parent = document.createElement("div");
+    parent.appendChild(domElement);
+
+    const existing = {
+      createParameters: vi.fn(),
+      domElement,
+    } as unknown as Inspector;
     const fakeRenderer = { inspector: existing } as unknown as WebGPURenderer;
 
     expect(ensureInspector(fakeRenderer)).toBe(existing);
     expect(fakeRenderer.inspector).toBe(existing);
+
+    const parentSpy = vi.fn();
+    parent.addEventListener("pointerdown", parentSpy);
+    domElement.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    expect(parentSpy).not.toHaveBeenCalled();
   });
 
   it("replaces a base inspector without createParameters and is idempotent", () => {
@@ -508,5 +540,14 @@ describe("ensureInspector", () => {
     expect(fakeRenderer.inspector).toBe(inspector);
     expect(typeof inspector.createParameters).toBe("function");
     expect(ensureInspector(fakeRenderer)).toBe(inspector);
+  });
+
+  it("replaces an incomplete inspector missing domElement", () => {
+    const incomplete = { createParameters: vi.fn() };
+    const fakeRenderer = { inspector: incomplete } as unknown as WebGPURenderer;
+
+    const inspector = ensureInspector(fakeRenderer);
+    expect(inspector).not.toBe(incomplete);
+    expect(fakeRenderer.inspector).toBe(inspector);
   });
 });

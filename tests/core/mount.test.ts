@@ -1,24 +1,23 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import type { WebGPURenderer } from "three/webgpu";
+import { describe, expect, it, vi } from "vitest";
+import { InspectorAdapter } from "../../src/adapter/inspector";
+import { assertRuntimeGroup } from "../../src/adapter/internals";
 import {
   type ControlsAdapter,
   mountControls,
   mountInspectorControls,
 } from "../../src/core/mount";
-import type { Schema } from "../../src/types";
 import type {
   ControlHandle,
   ControlSpec,
-  Group,
+  InspectorGroup,
   Slot,
 } from "../../src/internal-types";
-import type { Inspector } from "three/addons/inspector/Inspector.js";
-import { Parameters } from "three/addons/inspector/tabs/Parameters.js";
-import type { WebGPURenderer } from "three/webgpu";
-import { assertRuntimeGroup } from "../../src/adapter/internals";
-import { resetFrameLoop } from "../../src/utils/frame-loop";
+import type { Schema } from "../../src/types";
+import { createFakeInspector, query } from "../helpers";
 
-function fakeGroup(): Group {
-  return {} as Group;
+function fakeGroup(): InspectorGroup {
+  return {} as InspectorGroup;
 }
 
 type FakeControl = {
@@ -44,6 +43,15 @@ function createFakeAdapter() {
   const controls: FakeControl[] = [];
   const folders: FakeFolder[] = [];
 
+  const nodeHandle = (entry: { visible: boolean; disposed: boolean }) => ({
+    setVisible: (visible: boolean) => {
+      entry.visible = visible;
+    },
+    dispose: () => {
+      entry.disposed = true;
+    },
+  });
+
   const makeHandle = <T>(
     kind: string,
     slot: Slot<T>,
@@ -65,12 +73,7 @@ function createFakeAdapter() {
         entry.pushed.push(value);
       },
       isBusy: () => entry.busy,
-      setVisible: (visible) => {
-        entry.visible = visible;
-      },
-      dispose: () => {
-        entry.disposed = true;
-      },
+      ...nodeHandle(entry),
     };
   };
 
@@ -85,12 +88,7 @@ function createFakeAdapter() {
       folders.push(folder);
       return {
         group: fakeGroup(),
-        setVisible: (visible) => {
-          folder.visible = visible;
-        },
-        dispose: () => {
-          folder.disposed = true;
-        },
+        ...nodeHandle(folder),
       };
     },
     addAction: (_group, run, spec) => {
@@ -104,14 +102,7 @@ function createFakeAdapter() {
         disposed: false,
       };
       controls.push(entry);
-      return {
-        setVisible: (visible) => {
-          entry.visible = visible;
-        },
-        dispose: () => {
-          entry.disposed = true;
-        },
-      };
+      return nodeHandle(entry);
     },
     addSelect: (_g, slot, spec) => makeHandle("select", slot, spec),
     addColor: (_g, slot, spec) => makeHandle("color", slot, spec),
@@ -120,34 +111,39 @@ function createFakeAdapter() {
     addText: (_g, slot, spec) => makeHandle("text", slot, spec),
   };
 
-  return { adapter, controls, folders };
+  const find = (name: string): FakeControl => {
+    const control = controls.find((c) => c.name === name);
+    if (!control) throw new Error(`No control named "${name}"`);
+    return control;
+  };
+
+  return { adapter, controls, folders, find };
 }
 
 function createFakeRenderer() {
-  const tab = new Parameters({} as string);
-  let created: Group | undefined;
-  const inspector = {
-    createParameters: (name: string) => (created = tab.createGroup(name)),
-  } as Inspector;
-
+  const { inspector, getGroup } = createFakeInspector();
   return {
     renderer: { inspector } as unknown as WebGPURenderer,
-    getGroup() {
-      if (!created) throw new Error("no root group was created");
-      assertRuntimeGroup(created);
-      return created;
-    },
+    getGroup,
   };
 }
 
-afterEach(() => {
-  resetFrameLoop();
-  vi.useRealTimers();
-});
+function failOnNthAddNumber(
+  adapter: ControlsAdapter,
+  n: number,
+  message: string,
+): void {
+  const original = adapter.addNumber;
+  let calls = 0;
+  vi.spyOn(adapter, "addNumber").mockImplementation((g, slot, spec) => {
+    if (++calls === n) throw new Error(message);
+    return original(g, slot, spec);
+  });
+}
 
 describe("mountControls", () => {
   it("mounts every supported control type, nested folders, vectors, and actions", () => {
-    const { adapter, controls, folders } = createFakeAdapter();
+    const { adapter, controls, folders, find } = createFakeAdapter();
     const state = {
       mode: "fast",
       hexNum: 0xff0000,
@@ -194,7 +190,7 @@ describe("mountControls", () => {
     ]);
     expect(folders.map((f) => f.name)).toEqual(["pos", "nested"]);
 
-    controls.find((c) => c.name === "reset")?.action?.();
+    find("reset").action?.();
     expect(onReset).toHaveBeenCalledTimes(1);
 
     mounted.dispose();
@@ -214,6 +210,7 @@ describe("mountControls", () => {
     }));
 
     const ctrl = controls[0];
+
     // No change, no push
     mounted.sync();
     expect(ctrl.pushed).toEqual([]);
@@ -238,14 +235,7 @@ describe("mountControls", () => {
 
   it("rolls back already-mounted controls if a later control throws during mount", () => {
     const { adapter, controls } = createFakeAdapter();
-    const originalAddNumber = adapter.addNumber;
-    let calls = 0;
-
-    vi.spyOn(adapter, "addNumber").mockImplementation((g, slot, spec) => {
-      calls++;
-      if (calls === 2) throw new Error("mount failed");
-      return originalAddNumber(g, slot, spec);
-    });
+    failOnNthAddNumber(adapter, 2, "mount failed");
 
     const state = { a: 1, b: 2 };
     expect(() =>
@@ -277,6 +267,11 @@ describe("mountControls", () => {
 
     expect(controls).toHaveLength(0);
     expect(warn).toHaveBeenCalledTimes(3);
+    expect(warn.mock.calls.map(([msg]) => msg)).toEqual([
+      expect.stringContaining("WarnTest/nullRef"),
+      expect.stringContaining("WarnTest/missingProp"),
+      expect.stringContaining("WarnTest/unsupported"),
+    ]);
   });
 
   it("does not push a stale controlled value back while a debounced edit is pending", () => {
@@ -314,7 +309,7 @@ describe("mountControls", () => {
   });
 
   it("does not resolve removed schema keys to Object.prototype members", () => {
-    const { adapter, controls } = createFakeAdapter();
+    const { adapter, find } = createFakeAdapter();
     const leaked = vi.fn();
     Object.defineProperty(Object.prototype, "polluted", {
       value: leaked,
@@ -327,7 +322,7 @@ describe("mountControls", () => {
       const mounted = mountControls(adapter, fakeGroup(), () => schema);
 
       schema = {};
-      controls.find((c) => c.name === "polluted")?.action?.();
+      find("polluted").action?.();
 
       expect(leaked).not.toHaveBeenCalled();
       expect(onRun).not.toHaveBeenCalled();
@@ -339,14 +334,7 @@ describe("mountControls", () => {
 
   it("rolls back nested folders and controls if mounting throws mid-folder", () => {
     const { adapter, controls, folders } = createFakeAdapter();
-    const originalAddNumber = adapter.addNumber;
-    let calls = 0;
-
-    vi.spyOn(adapter, "addNumber").mockImplementation((g, slot, spec) => {
-      calls++;
-      if (calls === 3) throw new Error("nested fail");
-      return originalAddNumber(g, slot, spec);
-    });
+    failOnNthAddNumber(adapter, 3, "nested fail");
 
     const state = { a: 1, b: 2, c: 3 };
     expect(() =>
@@ -466,7 +454,7 @@ describe("mountControls", () => {
   });
 
   it("always invokes the latest action and onChange callbacks without remounting", () => {
-    const { adapter, controls } = createFakeAdapter();
+    const { adapter, find } = createFakeAdapter();
     const firstAction = vi.fn();
     const secondAction = vi.fn();
     const firstOnChange = vi.fn();
@@ -486,8 +474,8 @@ describe("mountControls", () => {
       run: secondAction,
     };
 
-    controls.find((c) => c.name === "speed")?.slot?.set(4);
-    controls.find((c) => c.name === "run")?.action?.();
+    find("speed").slot?.set(4);
+    find("run").action?.();
 
     expect(firstOnChange).not.toHaveBeenCalled();
     expect(secondOnChange).toHaveBeenCalledWith(4);
@@ -528,6 +516,53 @@ describe("mountControls", () => {
     expect(slot.get()).toBe(7);
     slot.set(9);
     expect(next.speed).toBe(9);
+    mounted.dispose();
+  });
+
+  it("silently skips falsy conditional entries at mount without warning", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { adapter, controls } = createFakeAdapter();
+
+    const mounted = mountControls(adapter, fakeGroup(), () => ({
+      skippedFalse: false as unknown as Schema[string],
+      skippedNull: null as unknown as Schema[string],
+      active: { value: 1, onChange: () => {} },
+    }));
+
+    expect(controls.map((c) => c.name)).toEqual(["active"]);
+    expect(warn).not.toHaveBeenCalled();
+    mounted.dispose();
+  });
+
+  it("isolates a throwing controlled getter so other controls still sync", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { adapter, find } = createFakeAdapter();
+    let shouldThrow = false;
+    let count = 1;
+
+    const mounted = mountControls(
+      adapter,
+      fakeGroup(),
+      () => ({
+        broken: {
+          get value() {
+            if (shouldThrow) throw new Error("getter boom");
+            return 1;
+          },
+          onChange: () => {},
+        },
+        healthy: { value: count, onChange: () => {} },
+      }),
+      "SyncIsolation",
+    );
+
+    shouldThrow = true;
+    count = 42;
+    expect(() => mounted.sync()).not.toThrow();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain("SyncIsolation/broken");
+    expect(find("healthy").pushed).toEqual([42]);
+
     mounted.dispose();
   });
 });
@@ -587,9 +622,10 @@ describe("mountInspectorControls", () => {
       { listen: true },
     );
 
-    const input = getGroup().paramList.domElement.querySelector("input");
-    if (!(input instanceof HTMLInputElement))
-      throw new Error("Expected input element");
+    const input = query<HTMLInputElement>(
+      getGroup().paramList.domElement,
+      "input",
+    );
 
     state.speed = 7;
     vi.advanceTimersToNextFrame();
@@ -668,7 +704,7 @@ describe("listen", () => {
     vi.advanceTimersToNextFrame();
     expect(controls[0].pushed).toEqual([2]);
 
-    // Next frame (~16ms later) is throttled
+    // Next frame is throttled
     state.speed = 3;
     vi.advanceTimersToNextFrame();
     expect(controls[0].pushed).toEqual([2]);
@@ -682,7 +718,7 @@ describe("listen", () => {
 
   it("inherits listen from hook and folders, and allows opting out with false", () => {
     vi.useFakeTimers();
-    const { adapter, controls } = createFakeAdapter();
+    const { adapter, find } = createFakeAdapter();
     const state = { a: 1, b: 1, c: 1, d: 1 };
 
     const mounted = mountControls(
@@ -710,17 +746,34 @@ describe("listen", () => {
     state.d = 2;
     vi.advanceTimersToNextFrame();
 
-    expect(controls.find((c) => c.name === "fromHook")?.pushed).toEqual([2]);
-    expect(controls.find((c) => c.name === "optOut")?.pushed).toEqual([]);
-    expect(controls.find((c) => c.name === "muted")?.pushed).toEqual([]);
-    expect(controls.find((c) => c.name === "optIn")?.pushed).toEqual([2]);
+    expect(find("fromHook").pushed).toEqual([2]);
+    expect(find("optOut").pushed).toEqual([]);
+    expect(find("muted").pushed).toEqual([]);
+    expect(find("optIn").pushed).toEqual([2]);
 
+    mounted.dispose();
+  });
+
+  it("ignores inherited listen for controlled values", () => {
+    vi.useFakeTimers();
+    const raf = vi.spyOn(globalThis, "requestAnimationFrame");
+    const { adapter } = createFakeAdapter();
+
+    const mounted = mountControls(
+      adapter,
+      fakeGroup(),
+      () => ({ count: { value: 1, onChange: () => {} } }),
+      "Root",
+      true,
+    );
+
+    expect(raf).not.toHaveBeenCalled();
     mounted.dispose();
   });
 
   it("listens to each axis of a vector control", () => {
     vi.useFakeTimers();
-    const { adapter, controls } = createFakeAdapter();
+    const { adapter, find } = createFakeAdapter();
     const pos = { x: 0, y: 0, z: 0 };
 
     const mounted = mountControls(adapter, fakeGroup(), () => ({
@@ -731,9 +784,9 @@ describe("listen", () => {
     pos.z = -1;
     vi.advanceTimersToNextFrame();
 
-    expect(controls.find((c) => c.name === "x")?.pushed).toEqual([3]);
-    expect(controls.find((c) => c.name === "y")?.pushed).toEqual([]);
-    expect(controls.find((c) => c.name === "z")?.pushed).toEqual([-1]);
+    expect(find("x").pushed).toEqual([3]);
+    expect(find("y").pushed).toEqual([]);
+    expect(find("z").pushed).toEqual([-1]);
 
     mounted.dispose();
   });
@@ -765,17 +818,15 @@ describe("listen", () => {
   it("makes zero push calls across 100 listening controls when nothing changes", () => {
     vi.useFakeTimers();
     const { adapter, controls } = createFakeAdapter();
-    const state: Record<string, number> = {};
-    const schema: Record<
-      string,
-      { target: Record<string, number>; property: string; listen: true }
-    > = {};
-
-    for (let i = 0; i < 100; i++) {
-      const key = `k${i}`;
-      state[key] = i;
-      schema[key] = { target: state, property: key, listen: true };
-    }
+    const state = Object.fromEntries(
+      Array.from({ length: 100 }, (_, i) => [`k${i}`, i]),
+    );
+    const schema: Schema = Object.fromEntries(
+      Object.keys(state).map((key) => [
+        key,
+        { target: state, property: key, listen: true },
+      ]),
+    );
 
     const mounted = mountControls(adapter, fakeGroup(), () => schema);
 
@@ -871,7 +922,7 @@ describe("listen", () => {
 
 describe("per-node enabled", () => {
   it("applies initial enabled: false at mount for controls, vectors, folders, and actions", () => {
-    const { adapter, controls, folders } = createFakeAdapter();
+    const { adapter, folders, find } = createFakeAdapter();
     const state = { speed: 1, pos: { x: 1, y: 2 } };
     const onRun = vi.fn();
 
@@ -889,23 +940,24 @@ describe("per-node enabled", () => {
       },
     }));
 
-    expect(controls.find((c) => c.name === "speed")?.visible).toBe(false);
+    expect(find("speed").visible).toBe(false);
     expect(folders.find((f) => f.name === "pos")?.visible).toBe(false);
-    expect(controls.find((c) => c.name === "action")?.visible).toBe(false);
-    expect(controls.find((c) => c.name === "bareAction")?.visible).toBe(true);
+    expect(find("action").visible).toBe(false);
+    expect(find("bareAction").visible).toBe(true);
     expect(folders.find((f) => f.name === "nested")?.visible).toBe(false);
-    // Child DOM visibility stays true; its parent folder hides it visually
-    expect(controls.find((c) => c.name === "inner")?.visible).toBe(true);
+
+    // Effective visibility propagates so children hide even inside shared folders
+    expect(find("inner").visible).toBe(false);
 
     // Disabled ActionConfig does not run even if invoked directly
-    controls.find((c) => c.name === "action")?.action?.();
+    find("action").action?.();
     expect(onRun).not.toHaveBeenCalled();
 
     mounted.dispose();
   });
 
   it("reactively toggles visibility on sync() without remounting", () => {
-    const { adapter, controls, folders } = createFakeAdapter();
+    const { adapter, folders, find } = createFakeAdapter();
     const state = { speed: 1, pos: { x: 1, y: 2 } };
     const onRun = vi.fn();
     let enabled = true;
@@ -924,20 +976,20 @@ describe("per-node enabled", () => {
     enabled = false;
     mounted.sync();
 
-    expect(controls.find((c) => c.name === "speed")?.visible).toBe(false);
+    expect(find("speed").visible).toBe(false);
     expect(folders.find((f) => f.name === "pos")?.visible).toBe(false);
-    expect(controls.find((c) => c.name === "action")?.visible).toBe(false);
+    expect(find("action").visible).toBe(false);
     expect(folders.find((f) => f.name === "nested")?.visible).toBe(false);
 
     enabled = true;
     mounted.sync();
 
-    expect(controls.find((c) => c.name === "speed")?.visible).toBe(true);
+    expect(find("speed").visible).toBe(true);
     expect(folders.find((f) => f.name === "pos")?.visible).toBe(true);
-    expect(controls.find((c) => c.name === "action")?.visible).toBe(true);
+    expect(find("action").visible).toBe(true);
     expect(folders.find((f) => f.name === "nested")?.visible).toBe(true);
 
-    controls.find((c) => c.name === "action")?.action?.();
+    find("action").action?.();
     expect(onRun).toHaveBeenCalledTimes(1);
 
     mounted.dispose();
@@ -968,7 +1020,7 @@ describe("per-node enabled", () => {
 
   it("pauses listen on children and vector axes when an ancestor folder is hidden", () => {
     vi.useFakeTimers();
-    const { adapter, controls } = createFakeAdapter();
+    const { adapter, find } = createFakeAdapter();
     const state = { speed: 1, pos: { x: 0, y: 0 } };
     let folderEnabled = true;
 
@@ -991,16 +1043,16 @@ describe("per-node enabled", () => {
     state.pos.x = 4;
     vi.advanceTimersToNextFrame();
 
-    expect(controls.find((c) => c.name === "speed")?.pushed).toEqual([]);
-    expect(controls.find((c) => c.name === "x")?.pushed).toEqual([]);
+    expect(find("speed").pushed).toEqual([]);
+    expect(find("x").pushed).toEqual([]);
 
     // Show the folder again: both catch up
     folderEnabled = true;
     mounted.sync();
     vi.advanceTimersToNextFrame();
 
-    expect(controls.find((c) => c.name === "speed")?.pushed).toEqual([10]);
-    expect(controls.find((c) => c.name === "x")?.pushed).toEqual([4]);
+    expect(find("speed").pushed).toEqual([10]);
+    expect(find("x").pushed).toEqual([4]);
 
     mounted.dispose();
   });
@@ -1045,6 +1097,74 @@ describe("per-node enabled", () => {
     state.speed = 99;
     vi.advanceTimersToNextFrame();
     expect(controls[0].pushed).toEqual([]);
+
+    mounted.dispose();
+  });
+
+  it("hides a disabled hook's children inside a shared folder that stays visible", () => {
+    const { renderer, getGroup } = createFakeRenderer();
+    const state = { a: 1, b: 2 };
+    let enableA = true;
+
+    const hookA = mountInspectorControls(renderer, "SharedPanel", () => ({
+      Common: {
+        isFolder: true,
+        options: { enabled: enableA },
+        children: {
+          fromA: { target: state, property: "a" },
+        },
+      },
+    }));
+
+    const hookB = mountInspectorControls(renderer, "SharedPanel", () => ({
+      Common: {
+        isFolder: true,
+        children: {
+          fromB: { target: state, property: "b" },
+        },
+      },
+    }));
+
+    const group = getGroup();
+
+    // Hook A disables the shared folder; folder stays visible via Hook B, but A's control hides
+    enableA = false;
+    hookA.sync();
+
+    const adapter = InspectorAdapter.forRenderer(renderer);
+    const probe = adapter.acquireFolder(group, "Common");
+    probe.setVisible(false);
+    assertRuntimeGroup(probe.group);
+    const [rowA, rowB] = probe.group.objects.map(
+      (o) => (o.subItem as { domElement: HTMLElement }).domElement,
+    );
+
+    expect(probe.group.paramList.domElement.style.display).not.toBe("none");
+    expect(rowA.style.display).toBe("none");
+    expect(rowB.style.display).not.toBe("none");
+
+    probe.dispose();
+    hookA.dispose();
+    hookB.dispose();
+  });
+
+  it("hides a control without throwing when its schema entry becomes null or false", () => {
+    const { adapter, controls } = createFakeAdapter();
+    let entry: unknown = { value: 1, onChange: () => {} };
+
+    const mounted = mountControls(adapter, fakeGroup(), () => ({
+      speed: entry as Schema[string],
+    }));
+
+    expect(controls[0].visible).toBe(true);
+
+    entry = null;
+    expect(() => mounted.sync()).not.toThrow();
+    expect(controls[0].visible).toBe(false);
+
+    entry = false;
+    expect(() => mounted.sync()).not.toThrow();
+    expect(controls[0].visible).toBe(false);
 
     mounted.dispose();
   });

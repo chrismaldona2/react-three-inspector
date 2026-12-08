@@ -2,12 +2,13 @@ import { StrictMode } from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { configureInspector } from "../src/config";
+import type { mountInspectorControls } from "../src/core/mount";
 import { useInspector } from "../src/use-inspector";
-import { useInspectorControls } from "../src/use-inspector-controls";
+import { folder, useInspectorControls } from "../src/use-inspector-controls";
 
 type MockThreeState = {
   gl?: unknown; // R3F v9
-  renderer?: unknown; // R3F v10
+  renderer?: unknown; // R3F V10
 };
 
 let threeState: MockThreeState = {};
@@ -15,7 +16,7 @@ let threeState: MockThreeState = {};
 const ensureInspectorMock = vi.fn();
 const syncMock = vi.fn();
 const disposeMock = vi.fn();
-const mountInspectorControlsMock = vi.fn((..._args: unknown[]) => ({
+const mountMock = vi.fn<typeof mountInspectorControls>(() => ({
   sync: syncMock,
   dispose: disposeMock,
 }));
@@ -30,12 +31,18 @@ vi.mock("../src/adapter/inspector", () => ({
 }));
 
 vi.mock("../src/core/mount", () => ({
-  mountInspectorControls: (...args: unknown[]) =>
-    mountInspectorControlsMock(...args),
+  mountInspectorControls: (
+    ...args: Parameters<typeof mountInspectorControls>
+  ) => mountMock(...args),
 }));
 
 const webgpuRenderer = { isWebGPURenderer: true };
 const webglRenderer = { isWebGLRenderer: true };
+
+const waitForMounts = (count: number) =>
+  waitFor(() => {
+    expect(mountMock).toHaveBeenCalledTimes(count);
+  });
 
 beforeEach(() => {
   threeState = { gl: webgpuRenderer };
@@ -51,14 +58,14 @@ describe("useInspector", () => {
     expect(ensureInspectorMock).toHaveBeenCalledWith(webgpuRenderer);
   });
 
-  it("prefers state.renderer (R3F v10) over state.gl (R3F v9)", async () => {
-    const v10Renderer = { isWebGPURenderer: true, id: "v10" };
-    threeState = { gl: webglRenderer, renderer: v10Renderer };
+  it("prefers state.renderer over state.gl when both are present", async () => {
+    const nextRenderer = { isWebGPURenderer: true, id: "next" };
+    threeState = { gl: webglRenderer, renderer: nextRenderer };
 
     renderHook(() => useInspector());
 
     await waitFor(() => {
-      expect(ensureInspectorMock).toHaveBeenCalledWith(v10Renderer);
+      expect(ensureInspectorMock).toHaveBeenCalledWith(nextRenderer);
     });
   });
 
@@ -73,18 +80,19 @@ describe("useInspector", () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
-  it("does not initialize when globally disabled or unmounted before import resolves", async () => {
+  it("does not initialize when globally disabled", async () => {
     configureInspector({ enabled: false });
-    const { unmount: unmountDisabled } = renderHook(() => useInspector());
+    renderHook(() => useInspector());
     await vi.dynamicImportSettled();
-    expect(ensureInspectorMock).not.toHaveBeenCalled();
-    unmountDisabled();
 
-    // Unmount synchronously before the dynamic import resolves
-    configureInspector({ enabled: true });
+    expect(ensureInspectorMock).not.toHaveBeenCalled();
+  });
+
+  it("does not initialize when unmounted before the import resolves", async () => {
     const { unmount } = renderHook(() => useInspector());
     unmount();
     await vi.dynamicImportSettled();
+
     expect(ensureInspectorMock).not.toHaveBeenCalled();
   });
 
@@ -124,9 +132,7 @@ describe("useInspectorControls", () => {
       }),
     );
 
-    await waitFor(() => {
-      expect(mountInspectorControlsMock).toHaveBeenCalledTimes(1);
-    });
+    await waitForMounts(1);
     expect(disposeMock).not.toHaveBeenCalled();
 
     unmount();
@@ -144,7 +150,7 @@ describe("useInspectorControls", () => {
     unmount();
     await vi.dynamicImportSettled();
 
-    expect(mountInspectorControlsMock).not.toHaveBeenCalled();
+    expect(mountMock).not.toHaveBeenCalled();
     expect(disposeMock).not.toHaveBeenCalled();
   });
 
@@ -159,7 +165,7 @@ describe("useInspectorControls", () => {
     );
 
     await vi.dynamicImportSettled();
-    expect(mountInspectorControlsMock).not.toHaveBeenCalled();
+    expect(mountMock).not.toHaveBeenCalled();
   });
 
   it("syncs without remounting on schema rerender, and remounts when deps change", async () => {
@@ -173,22 +179,36 @@ describe("useInspectorControls", () => {
       { initialProps: { count: 1, dep: "a" } },
     );
 
-    await waitFor(() => {
-      expect(mountInspectorControlsMock).toHaveBeenCalledTimes(1);
-    });
+    await waitForMounts(1);
 
-    // Schema changes with identical dependencies require syncing only, without remounting
+    // Schema changes with identical dependencies sync in place without remounting
     rerender({ count: 2, dep: "a" });
-    expect(mountInspectorControlsMock).toHaveBeenCalledTimes(1);
+    expect(mountMock).toHaveBeenCalledTimes(1);
     expect(disposeMock).not.toHaveBeenCalled();
     expect(syncMock).toHaveBeenCalled();
 
-    // Dependency changes require disposing of the previous instance and remounting
+    // Dependency changes dispose of the previous instance and remount
     rerender({ count: 2, dep: "b" });
-    await waitFor(() => {
-      expect(mountInspectorControlsMock).toHaveBeenCalledTimes(2);
-    });
+    await waitForMounts(2);
     expect(disposeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not remount when collapsed or listen change after mount", async () => {
+    const { rerender } = renderHook(
+      ({ flag }: { flag: boolean }) =>
+        useInspectorControls(
+          "Box",
+          { count: { value: 1 } },
+          { collapsed: flag, listen: flag },
+        ),
+      { initialProps: { flag: false } },
+    );
+
+    await waitForMounts(1);
+
+    rerender({ flag: true });
+    expect(mountMock).toHaveBeenCalledTimes(1);
+    expect(disposeMock).not.toHaveBeenCalled();
   });
 
   it("disposes when globally disabled and remounts when re-enabled", async () => {
@@ -199,9 +219,7 @@ describe("useInspectorControls", () => {
       }),
     );
 
-    await waitFor(() => {
-      expect(mountInspectorControlsMock).toHaveBeenCalledTimes(1);
-    });
+    await waitForMounts(1);
 
     act(() => {
       configureInspector({ enabled: false });
@@ -211,9 +229,7 @@ describe("useInspectorControls", () => {
     act(() => {
       configureInspector({ enabled: true });
     });
-    await waitFor(() => {
-      expect(mountInspectorControlsMock).toHaveBeenCalledTimes(2);
-    });
+    await waitForMounts(2);
   });
 
   it("avoids unnecessary rerenders on mount, no-op config updates, and target mutations", async () => {
@@ -227,9 +243,7 @@ describe("useInspectorControls", () => {
       });
     });
 
-    await waitFor(() => {
-      expect(mountInspectorControlsMock).toHaveBeenCalledTimes(1);
-    });
+    await waitForMounts(1);
     expect(renders).toBe(1);
 
     // No-op config call (already enabled) should not rerender
@@ -259,22 +273,12 @@ describe("useInspectorControls", () => {
       { wrapper: StrictMode },
     );
 
-    await waitFor(() => {
-      expect(
-        mountInspectorControlsMock.mock.calls.length -
-          disposeMock.mock.calls.length,
-      ).toBe(1);
-    });
     await vi.dynamicImportSettled();
-    expect(
-      mountInspectorControlsMock.mock.calls.length -
-        disposeMock.mock.calls.length,
-    ).toBe(1);
+    expect(mountMock).toHaveBeenCalledTimes(1);
+    expect(disposeMock).not.toHaveBeenCalled();
 
     unmount();
-    expect(disposeMock).toHaveBeenCalledTimes(
-      mountInspectorControlsMock.mock.calls.length,
-    );
+    expect(disposeMock).toHaveBeenCalledTimes(1);
   });
 
   it("disposes and remounts when local enabled toggles", async () => {
@@ -289,17 +293,13 @@ describe("useInspectorControls", () => {
       { initialProps: { enabled: true } },
     );
 
-    await waitFor(() => {
-      expect(mountInspectorControlsMock).toHaveBeenCalledTimes(1);
-    });
+    await waitForMounts(1);
 
     rerender({ enabled: false });
     expect(disposeMock).toHaveBeenCalledTimes(1);
 
     rerender({ enabled: true });
-    await waitFor(() => {
-      expect(mountInspectorControlsMock).toHaveBeenCalledTimes(2);
-    });
+    await waitForMounts(2);
   });
 
   it("disposes and remounts when the renderer instance changes", async () => {
@@ -310,16 +310,12 @@ describe("useInspectorControls", () => {
       }),
     );
 
-    await waitFor(() => {
-      expect(mountInspectorControlsMock).toHaveBeenCalledTimes(1);
-    });
+    await waitForMounts(1);
 
     threeState = { gl: { isWebGPURenderer: true, id: "next" } };
     rerender();
 
-    await waitFor(() => {
-      expect(mountInspectorControlsMock).toHaveBeenCalledTimes(2);
-    });
+    await waitForMounts(2);
     expect(disposeMock).toHaveBeenCalledTimes(1);
   });
 
@@ -334,25 +330,22 @@ describe("useInspectorControls", () => {
       { initialProps: { speed: 1 } },
     );
 
-    await waitFor(() => {
-      expect(mountInspectorControlsMock).toHaveBeenCalledTimes(1);
-    });
+    await waitForMounts(1);
 
-    const [renderer, name, getRoot, options] = mountInspectorControlsMock.mock
-      .calls[0] as [unknown, string, () => unknown, unknown];
+    const [renderer, name, getSchema, options] = mountMock.mock.calls[0];
     expect(renderer).toBe(webgpuRenderer);
     expect(name).toBe("Box");
     expect(options).toEqual({ collapsed: true, listen: { fps: 15 } });
 
-    expect(getRoot()).toEqual({ speed: { value: 1 } });
+    expect(getSchema()).toEqual({ speed: { value: 1 } });
     rerender({ speed: 2 });
-    expect(getRoot()).toEqual({ speed: { value: 2 } });
+    expect(getSchema()).toEqual({ speed: { value: 2 } });
   });
 
   it("logs mount failures and still unmounts cleanly", async () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const boom = new Error("mount boom");
-    mountInspectorControlsMock.mockImplementationOnce(() => {
+    mountMock.mockImplementationOnce(() => {
       throw boom;
     });
 
@@ -372,6 +365,29 @@ describe("useInspectorControls", () => {
     expect(disposeMock).not.toHaveBeenCalled();
   });
 
+  it("logs disposal failures without throwing during unmount", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const boom = new Error("dispose boom");
+    disposeMock.mockImplementationOnce(() => {
+      throw boom;
+    });
+
+    const state = { speed: 1 };
+    const { unmount } = renderHook(() =>
+      useInspectorControls("Box", {
+        speed: { target: state, property: "speed" },
+      }),
+    );
+
+    await waitForMounts(1);
+
+    expect(() => unmount()).not.toThrow();
+    expect(errorSpy).toHaveBeenCalledWith(
+      expect.stringContaining("Failed to dispose"),
+      boom,
+    );
+  });
+
   it("disposes and remounts when the name changes", async () => {
     const state = { speed: 1 };
     const { rerender } = renderHook(
@@ -382,16 +398,12 @@ describe("useInspectorControls", () => {
       { initialProps: { name: "A" } },
     );
 
-    await waitFor(() => {
-      expect(mountInspectorControlsMock).toHaveBeenCalledTimes(1);
-    });
+    await waitForMounts(1);
 
     rerender({ name: "B" });
-    await waitFor(() => {
-      expect(mountInspectorControlsMock).toHaveBeenCalledTimes(2);
-    });
+    await waitForMounts(2);
     expect(disposeMock).toHaveBeenCalledTimes(1);
-    expect(mountInspectorControlsMock.mock.calls[1][1]).toBe("B");
+    expect(mountMock.mock.calls[1][1]).toBe("B");
   });
 
   it("warns once for a non-WebGPU renderer", async () => {
@@ -401,7 +413,7 @@ describe("useInspectorControls", () => {
     renderHook(() => useInspectorControls("Box", { speed: { value: 1 } }));
     await vi.dynamicImportSettled();
 
-    expect(mountInspectorControlsMock).not.toHaveBeenCalled();
+    expect(mountMock).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
@@ -430,8 +442,8 @@ describe("useInspectorControls", () => {
     rerender({ name: "Second" });
     await vi.dynamicImportSettled();
 
-    expect(mountInspectorControlsMock).toHaveBeenCalledTimes(1);
-    expect(mountInspectorControlsMock.mock.calls[0][1]).toBe("Second");
+    expect(mountMock).toHaveBeenCalledTimes(1);
+    expect(mountMock.mock.calls[0][1]).toBe("Second");
     expect(disposeMock).not.toHaveBeenCalled();
   });
 
@@ -445,19 +457,28 @@ describe("useInspectorControls", () => {
       { initialProps: { show: true } },
     );
 
-    await waitFor(() => {
-      expect(mountInspectorControlsMock).toHaveBeenCalledTimes(1);
+    await waitForMounts(1);
+
+    const getSchema = mountMock.mock.calls[0][2];
+    expect(getSchema()).toEqual({
+      speed: { target: state, property: "speed", enabled: true },
     });
 
-    const getRoot = mountInspectorControlsMock.mock.calls[0][2] as () => {
-      speed: { enabled: boolean };
-    };
-    expect(getRoot().speed.enabled).toBe(true);
-
     rerender({ show: false });
-    expect(mountInspectorControlsMock).toHaveBeenCalledTimes(1);
+    expect(mountMock).toHaveBeenCalledTimes(1);
     expect(disposeMock).not.toHaveBeenCalled();
     expect(syncMock).toHaveBeenCalled();
-    expect(getRoot().speed.enabled).toBe(false);
+    expect(getSchema()).toEqual({
+      speed: { target: state, property: "speed", enabled: false },
+    });
+  });
+
+  it("folder() wraps children and options into a FolderNode", () => {
+    const children = { speed: { value: 1 } };
+    expect(folder(children, { collapsed: true })).toEqual({
+      isFolder: true,
+      children,
+      options: { collapsed: true },
+    });
   });
 });

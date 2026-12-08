@@ -15,9 +15,6 @@
     },
     "./package.json": "./package.json"
   },
-  "engines": {
-    "node": ">=20"
-  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "scripts": {
@@ -31,7 +28,8 @@
     "test:types": "vitest run --typecheck.only",
     "test:coverage": "vitest run --coverage",
     "check:pkg": "publint --strict && attw --pack --profile esm-only",
-    "prepublishOnly": "npm run lint && npm run typecheck && npm run test && npm run test:types && npm run build && npm run check:pkg",
+    "verify": "npm run format:check && npm run lint && npm run typecheck && npm run test && npm run test:types && npm run build && npm run check:pkg",
+    "prepublishOnly": "npm run verify",
     "prepack": "node scripts/readme-npm.mjs transform",
     "postpack": "node scripts/readme-npm.mjs restore"
   },

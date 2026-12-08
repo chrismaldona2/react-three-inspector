@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { Color } from "three/webgpu";
+import { describe, expect, it, vi } from "vitest";
 import {
   accessOf,
   axisSlot,
@@ -6,17 +7,18 @@ import {
   createNotifier,
   hexNumberSlot,
   hexStringSlot,
-  hexStringToNumber,
-  numberToHexString,
   resolveTarget,
   rgbSlot,
-  rgbToHex,
   typedSlot,
-  writeHexToRgb,
 } from "../../src/core/slots";
 import type { ControlNode } from "../../src/types";
+import {
+  hexStringToNumber,
+  numberToHexString,
+  rgbToHex,
+  writeHexToRgb,
+} from "../../src/utils/color";
 import { isNumber } from "../../src/utils/guards";
-import { Color } from "three/webgpu";
 
 describe("resolveTarget", () => {
   it("returns plain objects as-is and unwraps ref-like objects", () => {
@@ -263,13 +265,9 @@ describe("slots", () => {
 });
 
 describe("createNotifier", () => {
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
   it("invokes onChange synchronously when debounce is not set", () => {
     const onChange = vi.fn();
-    const notifier = createNotifier(() => ({ value: 1, onChange }));
+    const notifier = createNotifier(() => ({ value: 1, onChange }), "test");
 
     notifier.notify(42);
     expect(onChange).toHaveBeenCalledWith(42);
@@ -278,11 +276,10 @@ describe("createNotifier", () => {
   it("debounces rapid calls and emits only the latest value", () => {
     vi.useFakeTimers();
     const onChange = vi.fn();
-    const notifier = createNotifier(() => ({
-      value: 1,
-      debounce: 100,
-      onChange,
-    }));
+    const notifier = createNotifier(
+      () => ({ value: 1, debounce: 100, onChange }),
+      "test",
+    );
 
     notifier.notify(1);
     vi.advanceTimersByTime(50);
@@ -298,11 +295,10 @@ describe("createNotifier", () => {
   it("cancels pending debounced notifications and ignores future calls", () => {
     vi.useFakeTimers();
     const onChange = vi.fn();
-    const notifier = createNotifier(() => ({
-      value: 1,
-      debounce: 100,
-      onChange,
-    }));
+    const notifier = createNotifier(
+      () => ({ value: 1, debounce: 100, onChange }),
+      "test",
+    );
 
     notifier.notify(1);
     notifier.cancel();
@@ -314,12 +310,15 @@ describe("createNotifier", () => {
 
   it("catches and logs errors thrown inside onChange", () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    const notifier = createNotifier(() => ({
-      value: 1,
-      onChange: () => {
-        throw new Error("boom");
-      },
-    }));
+    const notifier = createNotifier(
+      () => ({
+        value: 1,
+        onChange: () => {
+          throw new Error("boom");
+        },
+      }),
+      "test",
+    );
 
     expect(() => notifier.notify(1)).not.toThrow();
     expect(errorSpy).toHaveBeenCalledTimes(1);
@@ -330,7 +329,10 @@ describe("createNotifier", () => {
     (debounce) => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       const onChange = vi.fn();
-      const notifier = createNotifier(() => ({ value: 1, debounce, onChange }));
+      const notifier = createNotifier(
+        () => ({ value: 1, debounce, onChange }),
+        "test",
+      );
 
       notifier.notify(1);
       notifier.notify(2);
@@ -344,11 +346,10 @@ describe("createNotifier", () => {
     "does not warn for valid debounce %s",
     (debounce) => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-      const notifier = createNotifier(() => ({
-        value: 1,
-        debounce,
-        onChange: () => {},
-      }));
+      const notifier = createNotifier(
+        () => ({ value: 1, debounce, onChange: () => {} }),
+        "test",
+      );
 
       notifier.notify(1);
       notifier.cancel();
@@ -361,7 +362,10 @@ describe("createNotifier", () => {
     const first = vi.fn();
     const second = vi.fn();
     let handler = first;
-    const notifier = createNotifier(() => ({ value: 1, onChange: handler }));
+    const notifier = createNotifier(
+      () => ({ value: 1, onChange: handler }),
+      "test",
+    );
 
     handler = second;
     notifier.notify(1);
@@ -372,11 +376,10 @@ describe("createNotifier", () => {
 
   it("reports pending only while a debounced notification is waiting", () => {
     vi.useFakeTimers();
-    const notifier = createNotifier(() => ({
-      value: 1,
-      debounce: 100,
-      onChange: () => {},
-    }));
+    const notifier = createNotifier(
+      () => ({ value: 1, debounce: 100, onChange: () => {} }),
+      "test",
+    );
 
     expect(notifier.pending()).toBe(false);
     notifier.notify(1);
@@ -391,7 +394,10 @@ describe("createNotifier", () => {
   });
 
   it("is never pending without debounce", () => {
-    const notifier = createNotifier(() => ({ value: 1, onChange: () => {} }));
+    const notifier = createNotifier(
+      () => ({ value: 1, onChange: () => {} }),
+      "test",
+    );
     notifier.notify(1);
     expect(notifier.pending()).toBe(false);
   });

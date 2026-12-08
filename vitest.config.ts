@@ -4,6 +4,7 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     setupFiles: ["tests/setup.ts"],
+    clearMocks: true,
     restoreMocks: true,
     coverage: {
       provider: "v8",

@@ -2,7 +2,7 @@ const refIds = new WeakMap<WeakKey, number>();
 let nextId = 1;
 
 /** Returns a stable numeric ID for an object, function, or unregistered symbol. */
-function getId(key: WeakKey): number {
+function idOf(key: WeakKey): number {
   const existing = refIds.get(key);
   if (existing !== undefined) return existing;
 
@@ -11,26 +11,27 @@ function getId(key: WeakKey): number {
   return id;
 }
 
-/** Converts a dependency value into a unique string token. */
+/** Converts a dependency value into a collision-free string token. */
 function tokenOf(value: unknown): string {
-  if (value === null) return "null";
-  if (value === undefined) return "undefined";
-
-  if (typeof value === "object" || typeof value === "function")
-    return `obj:${getId(value)}`;
-
-  if (typeof value === "symbol") {
-    const registered = Symbol.keyFor(value);
-    if (registered !== undefined) return `sym:for:${registered}`;
-    return `sym:${getId(value)}`;
+  switch (typeof value) {
+    case "object":
+      return value === null ? "null" : `obj:${idOf(value)}`;
+    case "function":
+      return `obj:${idOf(value)}`;
+    case "symbol": {
+      const registered = Symbol.keyFor(value);
+      return registered === undefined
+        ? `sym:${idOf(value)}`
+        : `sym:for:${registered}`;
+    }
+    case "number":
+      return Object.is(value, -0) ? "number:-0" : `number:${value}`;
+    default:
+      return `${typeof value}:${String(value)}`;
   }
-
-  if (Object.is(value, -0)) return "number:-0";
-
-  return `${typeof value}:${String(value)}`;
 }
 
-/** @internal Builds a stable string key for a dependency array. */
+/** @internal Collapses a variable-length dependency array into a single stable React dep key. */
 export function depsKey(deps?: readonly unknown[]): string {
   if (!deps || deps.length === 0) return "";
   return JSON.stringify(deps.map(tokenOf));
