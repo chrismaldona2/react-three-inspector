@@ -22,7 +22,7 @@ function cancelFrame(): void {
 function loop(now: number): void {
   rafId = null;
 
-  // Iterate a snapshot so subscribing/unsuscribing mid-frame can't affect this pass
+  // Iterate a snapshot so newly added subscribers don't run until the next frame
   const ticks = (snapshot ??= [...subscribers]);
   for (const tick of ticks) {
     // Skip if another callback removed it earlier in this frame

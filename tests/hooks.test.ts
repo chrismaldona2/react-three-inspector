@@ -1,7 +1,7 @@
 import { StrictMode } from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { configureInspector } from "../src/config";
+import { configureInspector, toggleInspector } from "../src/config";
 import type { mountInspectorControls } from "../src/core/mount";
 import { useInspector } from "../src/use-inspector";
 import { folder, useInspectorControls } from "../src/use-inspector-controls";
@@ -58,15 +58,22 @@ describe("useInspector", () => {
     expect(ensureInspectorMock).toHaveBeenCalledWith(webgpuRenderer);
   });
 
-  it("prefers state.renderer over state.gl when both are present", async () => {
+  it("prefers state.renderer over state.gl without accessing state.gl", async () => {
     const nextRenderer = { isWebGPURenderer: true, id: "next" };
-    threeState = { gl: webglRenderer, renderer: nextRenderer };
+    const glGetter = vi.fn(() => webglRenderer);
+    threeState = {
+      renderer: nextRenderer,
+      get gl() {
+        return glGetter();
+      },
+    };
 
     renderHook(() => useInspector());
 
     await waitFor(() => {
       expect(ensureInspectorMock).toHaveBeenCalledWith(nextRenderer);
     });
+    expect(glGetter).not.toHaveBeenCalled();
   });
 
   it("warns once and skips initialization for non-WebGPU renderers", async () => {
@@ -256,7 +263,20 @@ describe("useInspectorControls", () => {
     state.speed = 5;
     expect(renders).toBe(1);
 
-    // Actual toggle should trigger exactly one rerender
+    // Toggling global visibility must not rerender or unmount controls
+    act(() => {
+      toggleInspector();
+    });
+    expect(renders).toBe(1);
+    expect(disposeMock).not.toHaveBeenCalled();
+
+    act(() => {
+      configureInspector({ visible: true });
+    });
+    expect(renders).toBe(1);
+    expect(disposeMock).not.toHaveBeenCalled();
+
+    // Actual enabled toggle should trigger exactly one rerender
     act(() => {
       configureInspector({ enabled: false });
     });
