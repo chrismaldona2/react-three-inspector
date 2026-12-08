@@ -24,6 +24,7 @@ import {
   type InspectorEditor,
   type ValueEditor,
 } from "./internals";
+import { bindInspectorVisibility } from "./visibility";
 
 type Shared<T> = {
   readonly value: T;
@@ -322,15 +323,16 @@ function guardEvents(inspector: Inspector): void {
 
 /** @internal Ensures `renderer` has a full Three.js `Inspector`. */
 export function ensureInspector(renderer: WebGPURenderer): Inspector {
-  let inspector: Inspector;
   if (isFullInspector(renderer.inspector)) {
-    inspector = renderer.inspector;
-  } else {
-    inspector = new Inspector();
-    renderer.inspector = inspector;
+    guardEvents(renderer.inspector);
+    bindInspectorVisibility(renderer.inspector);
+    return renderer.inspector;
   }
 
+  const inspector = new Inspector();
   guardEvents(inspector);
+  bindInspectorVisibility(inspector);
+  renderer.inspector = inspector;
   return inspector;
 }
 

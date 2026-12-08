@@ -16,6 +16,7 @@ export function createRoot(name = "ContractRoot"): InspectorGroup {
 /** Creates a fake `Inspector` backed by a real `Parameters` tab. */
 export function createFakeInspector() {
   const tab = createParametersTab();
+  const domElement = document.createElement("div");
   let created: InspectorGroup | undefined;
 
   const inspector = {
@@ -23,7 +24,14 @@ export function createFakeInspector() {
       created = tab.createGroup(name);
       return created;
     },
-    domElement: document.createElement("div"),
+    domElement,
+    getVisible() {
+      return domElement.style.display !== "none";
+    },
+    setVisible(value: boolean) {
+      domElement.style.display = value ? "" : "none";
+      return this;
+    },
   } as Inspector;
 
   return {

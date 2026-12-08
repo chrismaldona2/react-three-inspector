@@ -15,6 +15,7 @@ import type {
 } from "../../src/internal-types";
 import type { Schema } from "../../src/types";
 import { createFakeInspector, query } from "../helpers";
+import { configureInspector } from "../../src/config";
 
 function fakeGroup(): InspectorGroup {
   return {} as InspectorGroup;
@@ -565,6 +566,22 @@ describe("mountControls", () => {
 
     mounted.dispose();
   });
+
+  it("continues syncing controlled values while globally hidden", () => {
+    const { adapter, controls } = createFakeAdapter();
+    let count = 1;
+
+    const mounted = mountControls(adapter, fakeGroup(), () => ({
+      count: { value: count, onChange: () => {} },
+    }));
+
+    configureInspector({ visible: false });
+    count = 42;
+    mounted.sync();
+    expect(controls[0].pushed).toEqual([42]);
+
+    mounted.dispose();
+  });
 });
 
 describe("mountInspectorControls", () => {
@@ -915,6 +932,27 @@ describe("listen", () => {
     ref.current = { speed: 9 };
     vi.advanceTimersToNextFrame();
     expect(controls[0].pushed).toEqual([9]);
+
+    mounted.dispose();
+  });
+
+  it("pauses listen polling while globally hidden and catches up when shown", () => {
+    vi.useFakeTimers();
+    const { adapter, controls } = createFakeAdapter();
+    const state = { speed: 1 };
+
+    const mounted = mountControls(adapter, fakeGroup(), () => ({
+      speed: { target: state, property: "speed", listen: true },
+    }));
+
+    configureInspector({ visible: false });
+    state.speed = 5;
+    vi.advanceTimersToNextFrame();
+    expect(controls[0].pushed).toEqual([]);
+
+    configureInspector({ visible: true });
+    vi.advanceTimersToNextFrame();
+    expect(controls[0].pushed).toEqual([5]);
 
     mounted.dispose();
   });

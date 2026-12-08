@@ -12,8 +12,8 @@ type RendererState = {
 
 // R3F v9 exposes `gl`; v10 may expose `renderer`
 function selectRenderer(state: object): unknown {
-  const { renderer, gl } = state as RendererState;
-  return renderer ?? gl;
+  const s = state as RendererState;
+  return s.renderer ?? s.gl;
 }
 
 /** @internal Returns the active `WebGPURenderer`, or `null` when disabled or unsupported. */

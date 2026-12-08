@@ -1,5 +1,8 @@
 import type { WebGPURenderer } from "three/webgpu";
+
 import { InspectorAdapter } from "../adapter/inspector";
+import { isInspectorShown } from "../config";
+
 import type {
   ControlHandle,
   ControlSpec,
@@ -18,7 +21,7 @@ import type {
   Schema,
   VectorLike,
 } from "../types";
-import { subscribeFrame, throttleTick } from "../utils/frame-loop";
+
 import {
   isBoolean,
   isChoice,
@@ -28,6 +31,8 @@ import {
 } from "../utils/guards";
 import { disposeAll, once, withRollback } from "../utils/lifecycle";
 import { errorMessage, warnOnce } from "../utils/log";
+import { subscribeFrame, throttleTick } from "../utils/frame-loop";
+
 import {
   actionOf,
   findNode,
@@ -43,8 +48,8 @@ import {
   type Access,
   type Notifier,
   type Resolve,
-  AXES,
   accessOf,
+  AXES,
   axisSlot,
   createColorSlot,
   createNotifier,
@@ -223,7 +228,7 @@ function registerControl<T>(
   }
 
   const poll = () => {
-    if (!isVisible() || handle.isBusy()) return;
+    if (!isInspectorShown() || !isVisible() || handle.isBusy()) return;
     safePush();
   };
 

@@ -1,7 +1,13 @@
 import type { Dispatch, SetStateAction } from "react";
 import { Color, Euler, Quaternion, Vector2, Vector3 } from "three/webgpu";
 import { describe, expectTypeOf, it } from "vitest";
-import { folder, useInspectorControls } from "../src/index";
+import {
+  configureInspector,
+  folder,
+  isInspectorVisible,
+  toggleInspector,
+  useInspectorControls,
+} from "../src/index";
 
 describe("useInspectorControls type inference", () => {
   it("infers onChange types for targets, uniforms, direct values, refs, and controlled values", () => {
@@ -358,6 +364,21 @@ describe("useInspectorControls type inference", () => {
         // @ts-expect-error enabled must be a boolean
         { enabled: "yes" },
       ),
+    });
+  });
+});
+
+describe("global config and visibility types", () => {
+  it("types configureInspector, toggleInspector, and isInspectorVisible", () => {
+    configureInspector({ enabled: true, visible: false });
+    configureInspector({ visible: true });
+
+    expectTypeOf(toggleInspector()).toEqualTypeOf<boolean>();
+    expectTypeOf(isInspectorVisible()).toEqualTypeOf<boolean>();
+
+    configureInspector({
+      // @ts-expect-error visible must be a boolean
+      visible: "yes",
     });
   });
 });

@@ -1,4 +1,9 @@
-export { configureInspector, type InspectorConfig } from "./config";
+export {
+  configureInspector,
+  isInspectorVisible,
+  toggleInspector,
+  type InspectorConfig,
+} from "./config";
 export { folder, useInspectorControls } from "./use-inspector-controls";
 export { useInspector } from "./use-inspector";
 

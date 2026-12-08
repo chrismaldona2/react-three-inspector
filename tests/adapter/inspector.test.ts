@@ -3,6 +3,7 @@ import type { Inspector } from "three/addons/inspector/Inspector.js";
 import type { WebGPURenderer } from "three/webgpu";
 import { ensureInspector, InspectorAdapter } from "../../src/adapter/inspector";
 import { assertRuntimeGroup } from "../../src/adapter/internals";
+import { configureInspector } from "../../src/config";
 import type { InspectorGroup, Slot } from "../../src/internal-types";
 import { createFakeInspector, query } from "../helpers";
 
@@ -513,7 +514,7 @@ describe("ensureInspector", () => {
     },
   );
 
-  it("preserves an existing user-created Inspector and guards its DOM events", () => {
+  it("preserves an existing user-created Inspector, guards events, and binds visibility", () => {
     const domElement = document.createElement("div");
     const parent = document.createElement("div");
     parent.appendChild(domElement);
@@ -521,6 +522,11 @@ describe("ensureInspector", () => {
     const existing = {
       createParameters: vi.fn(),
       domElement,
+      getVisible: () => domElement.style.display !== "none",
+      setVisible(value: boolean) {
+        domElement.style.display = value ? "" : "none";
+        return this;
+      },
     } as unknown as Inspector;
     const fakeRenderer = { inspector: existing } as unknown as WebGPURenderer;
 
@@ -531,6 +537,12 @@ describe("ensureInspector", () => {
     parent.addEventListener("pointerdown", parentSpy);
     domElement.dispatchEvent(new Event("pointerdown", { bubbles: true }));
     expect(parentSpy).not.toHaveBeenCalled();
+
+    configureInspector({ visible: false });
+    expect(domElement.style.display).toBe("none");
+
+    configureInspector({ visible: true });
+    expect(domElement.style.display).toBe("");
   });
 
   it("replaces a base inspector without createParameters and is idempotent", () => {
@@ -549,5 +561,39 @@ describe("ensureInspector", () => {
     const inspector = ensureInspector(fakeRenderer);
     expect(inspector).not.toBe(incomplete);
     expect(fakeRenderer.inspector).toBe(inspector);
+  });
+
+  it("hides a newly created inspector when visible is already false", () => {
+    configureInspector({ visible: false });
+    const fakeRenderer = { inspector: undefined } as unknown as WebGPURenderer;
+
+    const inspector = ensureInspector(fakeRenderer);
+    expect(inspector.getVisible()).toBe(false);
+    expect(inspector.domElement.style.display).toBe("none");
+
+    configureInspector({ visible: true });
+    expect(inspector.getVisible()).toBe(true);
+    expect(inspector.domElement.style.display).toBe("");
+  });
+
+  it("does not trigger redundant setVisible calls across repeated ensureInspector calls", () => {
+    const domElement = document.createElement("div");
+    const setVisible = vi.fn((value: boolean) => {
+      domElement.style.display = value ? "" : "none";
+    });
+    const existing = {
+      createParameters: vi.fn(),
+      domElement,
+      getVisible: () => domElement.style.display !== "none",
+      setVisible,
+    } as unknown as Inspector;
+    const fakeRenderer = { inspector: existing } as unknown as WebGPURenderer;
+
+    configureInspector({ visible: false });
+    ensureInspector(fakeRenderer);
+    ensureInspector(fakeRenderer);
+
+    expect(setVisible).toHaveBeenCalledTimes(1);
+    expect(setVisible).toHaveBeenCalledWith(false);
   });
 });
