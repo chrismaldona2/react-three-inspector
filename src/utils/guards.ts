@@ -1,129 +1,67 @@
 import type { Color, WebGPURenderer } from "three/webgpu";
-import type {
-  TargetNode,
-  ControlledNode,
-  ControlNode,
-  FolderNode,
-  RgbLike,
-  SchemaNode,
-  VectorLike,
-  ActionNode,
-  ActionConfig,
-} from "../types";
+import type { Choice, RgbLike, VectorLike } from "../types";
 
-/** @internal */
 export type UnknownRecord = Record<string, unknown>;
 
-/** @internal */
-export const AXES = ["x", "y", "z", "w"] as const;
-
-/** @internal */
-export type Axis = (typeof AXES)[number];
-
+// 24-bit hex only; #rgba / #rrggbbaa fall through to text inputs so alpha isn't silently dropped
 const HEX_COLOR_RE = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
 
-/** @internal */
 export function isRecord(value: unknown): value is UnknownRecord {
   return typeof value === "object" && value !== null;
 }
 
-/** @internal */
 export function isNumber(value: unknown): value is number {
   return typeof value === "number";
 }
 
-/** @internal */
 export function isBoolean(value: unknown): value is boolean {
   return typeof value === "boolean";
 }
 
-/** @internal */
 export function isString(value: unknown): value is string {
   return typeof value === "string";
 }
 
-/** @internal Checks whether `value` is a valid select option value. */
-export function isChoice(value: unknown): value is string | number | boolean {
+/** Checks whether `value` is a valid dropdown option value. */
+export function isChoice(value: unknown): value is Choice {
   return isString(value) || isNumber(value) || isBoolean(value);
 }
 
-/** @internal */
 export function isColor(value: unknown): value is Color {
-  return isRecord(value) && value.isColor === true;
-}
-
-/** @internal */
-export function isRgb(value: unknown): value is RgbLike {
-  // THREE.Color instances excluded
   return (
     isRecord(value) &&
-    !isColor(value) &&
+    value.isColor === true &&
+    typeof value.getHex === "function" &&
+    typeof value.setHex === "function"
+  );
+}
+
+export function isRgb(value: unknown): value is RgbLike {
+  // THREE.Color instances are handled separately via colorSlot
+  return (
+    isRecord(value) &&
+    value.isColor !== true &&
     isNumber(value.r) &&
     isNumber(value.g) &&
     isNumber(value.b)
   );
 }
 
-/** @internal */
 export function isHexColorString(value: unknown): value is string {
   return isString(value) && HEX_COLOR_RE.test(value);
 }
 
-/** @internal */
 export function isVector(value: unknown): value is VectorLike {
-  // Quaternions excluded (tweaking quaternions axes independently breaks unit-length rotations)
-  return (
-    isRecord(value) &&
-    value.isQuaternion !== true &&
-    isNumber(value.x) &&
-    isNumber(value.y) &&
-    (value.z === undefined || isNumber(value.z)) &&
-    (value.w === undefined || isNumber(value.w))
-  );
+  // Quaternions are excluded because editing axes independently breaks unit-length rotations
+  if (!isRecord(value) || value.isQuaternion === true) return false;
+
+  if (!isNumber(value.x) || !isNumber(value.y)) return false;
+
+  const hasZ = value.z !== undefined;
+  const hasW = value.w !== undefined;
+  return (!hasZ || isNumber(value.z)) && (!hasW || (hasZ && isNumber(value.w)));
 }
 
-/** @internal */
-export function isActionConfig(
-  node: SchemaNode | undefined,
-): node is ActionConfig {
-  return (
-    isRecord(node) && "onClick" in node && typeof node.onClick === "function"
-  );
-}
-
-/** @internal */
-export function isActionNode(node: SchemaNode | undefined): node is ActionNode {
-  return typeof node === "function" || isActionConfig(node);
-}
-
-/** @internal Returns the callback for an action node. */
-export function actionOf(node: ActionNode): () => void {
-  return typeof node === "function" ? node : node.onClick;
-}
-
-/** @internal */
-export function isFolderNode(node: SchemaNode | undefined): node is FolderNode {
-  return isRecord(node) && "isFolder" in node && node.isFolder === true;
-}
-
-/** @internal */
-export function isControlNode(
-  node: SchemaNode | undefined,
-): node is ControlNode {
-  return isRecord(node) && !isActionNode(node) && !isFolderNode(node);
-}
-
-/** @internal */
-export function isControlledNode(node: ControlNode): node is ControlledNode {
-  return !("target" in node);
-}
-
-/** @internal */
-export function isTargetNode(node: ControlNode): node is TargetNode {
-  return "target" in node;
-}
-
-/** @internal */
 export function isWebGPURenderer(value: unknown): value is WebGPURenderer {
   return isRecord(value) && value.isWebGPURenderer === true;
 }

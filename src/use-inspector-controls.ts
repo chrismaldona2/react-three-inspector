@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { WebGPURenderer } from "three/webgpu";
-import { useInspectorEnabled } from "./config";
+import type { MountedControls, MountOptions } from "./internal-types";
 import type {
   FolderNode,
   FolderOptions,
@@ -8,25 +8,24 @@ import type {
   Schema,
   SchemaOf,
 } from "./types";
+import { useInspectorRenderer } from "./use-inspector-renderer";
 import { depsKey } from "./utils/deps-key";
+import { whenLoaded } from "./utils/lifecycle";
 import { logError } from "./utils/log";
-import { useWebGPURenderer } from "./utils/renderer";
-import type { MountedControls, MountOptions } from "./internal-types";
 
 type MountState = MountOptions & { readonly schema: Schema };
 
-// Loads the mount module on demand
+/** Loads and mounts the controls module on demand. */
 function mountLazily(
   renderer: WebGPURenderer,
   name: string,
   getState: () => MountState,
 ): MountedControls {
-  let cancelled = false;
+  // Dynamic import keeps Inspector and three.js addons out of the initial bundle when disabled
   let controls: MountedControls | null = null;
-
-  import("./core/mount")
-    .then(({ mountInspectorControls }) => {
-      if (cancelled) return;
+  const cancelLoad = whenLoaded(
+    import("./core/mount"),
+    ({ mountInspectorControls }) => {
       const { collapsed, listen } = getState();
       controls = mountInspectorControls(
         renderer,
@@ -34,26 +33,31 @@ function mountLazily(
         () => getState().schema,
         { collapsed, listen },
       );
-    })
-    .catch((error) => {
-      if (!cancelled) logError(`Failed to mount "${name}":`, error);
-    });
+    },
+    `Failed to mount "${name}":`,
+  );
 
   return {
-    sync() {
+    sync: () => {
       controls?.sync();
     },
-    dispose() {
-      cancelled = true;
+    dispose: () => {
+      cancelLoad();
       const mounted = controls;
       controls = null;
-      mounted?.dispose();
+      try {
+        mounted?.dispose();
+      } catch (error) {
+        logError(`Failed to dispose "${name}":`, error);
+      }
     },
   };
 }
 
 /**
  * Registers a group of controls in the inspector.
+ *
+ * @remarks Must be rendered inside an R3F `<Canvas>`.
  *
  * @example
  * ```tsx
@@ -72,40 +76,34 @@ export function useInspectorControls<
   schema: SchemaOf<T, P>,
   options?: InspectorControlsOptions,
 ): void {
-  const enabled = useInspectorEnabled() && (options?.enabled ?? true);
-  const renderer = useWebGPURenderer(enabled);
+  const renderer = useInspectorRenderer(options?.enabled ?? true);
   const collapsed = options?.collapsed;
   const listen = options?.listen;
   const remountKey = depsKey(options?.deps);
 
-  const latest = useRef<MountState>({
-    schema: schema as Schema,
-    collapsed,
-    listen,
-  });
-  const mounted = useRef<MountedControls | null>(null);
+  const state: MountState = { schema: schema as Schema, collapsed, listen };
+  const latest = useRef(state);
+  const controlsRef = useRef<MountedControls | null>(null);
 
-  // Commit latest schema before mount or sync effects read it
+  // Effect order matters: commit latest state before mount or sync effects read it
   useEffect(() => {
-    latest.current = { schema: schema as Schema, collapsed, listen };
+    latest.current = state;
   });
 
-  // Mount controls
   useEffect(() => {
-    if (!enabled || !renderer) return;
+    if (!renderer) return;
 
     const handle = mountLazily(renderer, name, () => latest.current);
-    mounted.current = handle;
+    controlsRef.current = handle;
 
     return () => {
-      if (mounted.current === handle) mounted.current = null;
+      controlsRef.current = null;
       handle.dispose();
     };
-  }, [enabled, renderer, name, remountKey]);
+  }, [renderer, name, remountKey]);
 
-  // Synchronization
   useEffect(() => {
-    mounted.current?.sync();
+    controlsRef.current?.sync();
   });
 }
 

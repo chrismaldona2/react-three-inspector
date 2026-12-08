@@ -1,9 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  resetFrameLoop,
-  subscribeFrame,
-  throttleTick,
-} from "../../src/utils/frame-loop";
+import { subscribeFrame, throttleTick } from "../../src/utils/frame-loop";
 
 describe("subscribeFrame", () => {
   let rafSpy: ReturnType<typeof vi.spyOn>;
@@ -19,8 +15,6 @@ describe("subscribeFrame", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
-    resetFrameLoop();
-    vi.useRealTimers();
   });
 
   it("starts on the first subscriber and stops when the last one leaves", () => {
@@ -132,8 +126,9 @@ describe("subscribeFrame", () => {
 
   it("keeps running other subscribers if one throws", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let count = 0;
     const bad = vi.fn(() => {
-      throw new Error("boom");
+      throw new Error(`boom ${++count}`);
     });
     const good = vi.fn();
 
@@ -144,7 +139,7 @@ describe("subscribeFrame", () => {
     expect(good).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledTimes(1);
 
-    // Same error on the next frame shouldn't spam the console
+    // Varying error messages on later frames shouldn't spam the console
     vi.advanceTimersToNextFrame();
     expect(good).toHaveBeenCalledTimes(2);
     expect(warn).toHaveBeenCalledTimes(1);

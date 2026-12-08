@@ -1,30 +1,33 @@
+const PREFIX = "[react-three-inspector]";
+const MAX_SEEN_WARNINGS = 200;
 const seenWarnings = new Set<string>();
 
-/** @internal Prefix prepended to library warnings and errors. */
-export const PREFIX = "[react-three-inspector]";
-
-/** @internal Logs a library-prefixed warning once per unique message. */
-export function warnOnce(message: string): void {
-  if (seenWarnings.has(message)) return;
-  seenWarnings.add(message);
-  console.warn(`${PREFIX} ${message}`);
-}
-
-/** @internal Logs a library-prefixed error. */
-export function logError(message: string, error?: unknown): void {
-  if (error !== undefined) {
-    console.error(`${PREFIX} ${message}`, error);
-  } else {
-    console.error(`${PREFIX} ${message}`);
+/** @internal Error prefixed with the library identifier. */
+export class InspectorError extends Error {
+  constructor(message: string) {
+    super(`${PREFIX} ${message}`);
+    this.name = "InspectorError";
   }
 }
 
-/** @internal Creates a library-prefixed `Error`. */
-export function createError(message: string): Error {
-  return new Error(`${PREFIX} ${message}`);
+/** @internal Logs a prefixed warning once per unique key. */
+export function warnOnce(message: string, key = message): void {
+  if (seenWarnings.has(key) || seenWarnings.size >= MAX_SEEN_WARNINGS) return;
+  seenWarnings.add(key);
+  console.warn(`${PREFIX} ${message}`);
+}
+
+/** @internal Logs a prefixed error message. */
+export function logError(message: string, ...details: unknown[]): void {
+  console.error(`${PREFIX} ${message}`, ...details);
 }
 
 /** @internal Clears recorded warnings for `warnOnce`. Intended for tests. */
 export function resetWarnings(): void {
   seenWarnings.clear();
+}
+
+/** @internal Extracts a readable message from an unknown thrown value. */
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

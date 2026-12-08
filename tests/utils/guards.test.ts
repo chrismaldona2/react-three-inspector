@@ -1,21 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
-  actionOf,
-  isActionConfig,
-  isActionNode,
   isChoice,
   isColor,
-  isControlledNode,
-  isControlNode,
-  isFolderNode,
   isHexColorString,
   isRecord,
   isRgb,
-  isTargetNode,
   isVector,
   isWebGPURenderer,
 } from "../../src/utils/guards";
-import type { SchemaNode } from "../../src/types";
 
 describe("guards", () => {
   it("isRecord", () => {
@@ -47,11 +39,19 @@ describe("guards", () => {
   });
 
   it("isColor vs isRgb", () => {
-    const threeColor = { isColor: true, r: 1, g: 0, b: 0 };
+    const threeColor = {
+      isColor: true,
+      r: 1,
+      g: 0,
+      b: 0,
+      getHex: () => 0xff0000,
+      setHex: () => {},
+    };
     const plainRgb = { r: 1, g: 0.5, b: 0 };
 
     expect(isColor(threeColor)).toBe(true);
     expect(isRgb(threeColor)).toBe(false);
+    expect(isColor({ isColor: true, r: 1, g: 0, b: 0 })).toBe(false);
 
     expect(isColor(plainRgb)).toBe(false);
     expect(isRgb(plainRgb)).toBe(true);
@@ -60,7 +60,7 @@ describe("guards", () => {
     expect(isRgb({ r: "1", g: 0, b: 0 })).toBe(false);
   });
 
-  it("isVector accepts 2D/3D/4D vectors and rejects Quaternions", () => {
+  it("isVector accepts 2D/3D/4D vectors and rejects Quaternions and malformed shapes", () => {
     expect(isVector({ x: 1, y: 2 })).toBe(true);
     expect(isVector({ x: 1, y: 2, z: 3 })).toBe(true);
     expect(isVector({ x: 1, y: 2, z: 3, w: 4 })).toBe(true);
@@ -70,6 +70,8 @@ describe("guards", () => {
     );
     expect(isVector({ x: 1 })).toBe(false);
     expect(isVector({ x: 1, y: 2, z: "3" })).toBe(false);
+    expect(isVector({ x: 1, y: 2, w: 4 })).toBe(false);
+    expect(isVector({ x: 1, y: 2, z: undefined, w: 4 })).toBe(false);
   });
 
   it("isVector treats explicit undefined z/w as absent, matching VectorLike", () => {
@@ -77,47 +79,6 @@ describe("guards", () => {
     expect(isVector({ x: 1, y: 2, w: undefined })).toBe(true);
     expect(isVector({ x: 1, y: 2, z: undefined, w: undefined })).toBe(true);
     expect(isVector({ x: 1, y: 2, z: null })).toBe(false);
-  });
-
-  it("schema node guards", () => {
-    const folder = { isFolder: true as const, children: {} };
-    const action = () => {};
-    const actionConfig = { onClick: () => {}, enabled: false };
-    const targetNode = { target: {} };
-    const controlledNode = { value: 1 };
-
-    expect(isFolderNode(folder)).toBe(true);
-    expect(isFolderNode(targetNode)).toBe(false);
-    expect(isFolderNode(actionConfig)).toBe(false);
-
-    expect(isControlNode(targetNode)).toBe(true);
-    expect(isControlNode(controlledNode)).toBe(true);
-    expect(isControlNode(folder)).toBe(false);
-    expect(isControlNode(action)).toBe(false);
-    expect(isControlNode(actionConfig)).toBe(false);
-    expect(isControlNode(undefined)).toBe(false);
-
-    expect(isActionConfig(actionConfig)).toBe(true);
-    expect(isActionConfig(action)).toBe(false);
-    expect(isActionConfig(targetNode)).toBe(false);
-    expect(isActionConfig(undefined)).toBe(false);
-    expect(isActionConfig({ onClick: "x" } as unknown as SchemaNode)).toBe(
-      false,
-    );
-
-    expect(isActionNode(action)).toBe(true);
-    expect(isActionNode(actionConfig)).toBe(true);
-    expect(isActionNode(folder)).toBe(false);
-    expect(isActionNode(targetNode)).toBe(false);
-    expect(isActionNode(undefined)).toBe(false);
-
-    expect(actionOf(action)).toBe(action);
-    expect(actionOf(actionConfig)).toBe(actionConfig.onClick);
-
-    expect(isTargetNode(targetNode)).toBe(true);
-    expect(isControlledNode(targetNode)).toBe(false);
-    expect(isControlledNode(controlledNode)).toBe(true);
-    expect(isTargetNode(controlledNode)).toBe(false);
   });
 
   it("isWebGPURenderer", () => {

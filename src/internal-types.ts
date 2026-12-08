@@ -7,15 +7,15 @@ export type GroupOptions = {
 };
 
 /** @internal Inspector parameter group handle. */
-export type Group = ParametersGroup;
+export type InspectorGroup = ParametersGroup;
 
 /** @internal Idempotent cleanup callback. */
 export type Dispose = () => void;
 
 /** @internal Read/write binding for an editor's value. */
 export type Slot<T> = {
-  get(): T;
-  set(value: T): void;
+  readonly get: () => T;
+  readonly set: (value: T) => void;
 };
 
 /** @internal Display metadata for a mounted control. */
@@ -32,10 +32,10 @@ export type NodeHandle = {
 
 /** @internal Handle for a shared root or folder group. */
 export type GroupHandle = NodeHandle & {
-  readonly group: Group;
+  readonly group: InspectorGroup;
 };
 
-/** @internal Controls a mounted editor. */
+/** @internal Pushes external values into, and controls visibility and cleanup of, a mounted editor. */
 export type ControlHandle<T> = NodeHandle & {
   readonly push: (value: T) => void;
   readonly isBusy: () => boolean;

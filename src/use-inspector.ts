@@ -1,28 +1,22 @@
 import { useEffect } from "react";
-import { logError } from "./utils/log";
-import { useWebGPURenderer } from "./utils/renderer";
-import { useInspectorEnabled } from "./config";
+import { useInspectorRenderer } from "./use-inspector-renderer";
+import { whenLoaded } from "./utils/lifecycle";
 
-/** Initializes the inspector for the current R3F renderer when globally enabled. */
+/**
+ * Initializes the inspector for the current R3F renderer when globally enabled.
+ *
+ * @remarks Must be rendered inside an R3F `<Canvas>`.
+ */
 export function useInspector(): void {
-  const enabled = useInspectorEnabled();
-  const renderer = useWebGPURenderer(enabled);
+  const renderer = useInspectorRenderer();
 
   useEffect(() => {
-    if (!enabled || !renderer) return;
+    if (!renderer) return;
 
-    let cancelled = false;
-
-    import("./adapter/inspector")
-      .then(({ ensureInspector }) => {
-        if (!cancelled) ensureInspector(renderer);
-      })
-      .catch((error) => {
-        if (!cancelled) logError("Failed to initialize inspector:", error);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [enabled, renderer]);
+    return whenLoaded(
+      import("./adapter/inspector"),
+      ({ ensureInspector }) => ensureInspector(renderer),
+      "Failed to initialize inspector:",
+    );
+  }, [renderer]);
 }

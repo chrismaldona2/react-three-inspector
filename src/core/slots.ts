@@ -1,10 +1,14 @@
 import type { Slot } from "../internal-types";
-import type { ControlNode, RgbLike, TargetNode } from "../types";
+import type { Axis, ControlNode, TargetNode } from "../types";
 import {
-  type Axis,
+  hexStringToNumber,
+  numberToHexString,
+  rgbToHex,
+  writeHexToRgb,
+} from "../utils/color";
+import {
   type UnknownRecord,
   isColor,
-  isControlledNode,
   isHexColorString,
   isNumber,
   isRecord,
@@ -12,11 +16,7 @@ import {
   isVector,
 } from "../utils/guards";
 import { logError, warnOnce } from "../utils/log";
-
-type TargetBinding = {
-  readonly target: UnknownRecord;
-  readonly key: string | null;
-};
+import { isControlledNode } from "./schema";
 
 /** @internal Lookup function for a control's latest schema node. */
 export type Resolve = () => ControlNode | null;
@@ -26,29 +26,34 @@ export type Access = Slot<unknown>;
 
 /** @internal Handle for triggering or cancelling a control's `onChange`. */
 export type Notifier = {
-  notify(value: unknown): void;
-  cancel(): void;
-  pending(): boolean;
+  readonly notify: (value: unknown) => void;
+  readonly cancel: () => void;
+  readonly pending: () => boolean;
 };
+
+/** @internal Ordered vector axis keys. */
+export const AXES: readonly Axis[] = ["x", "y", "z", "w"];
 
 /** Checks whether `value` is an object exposing a `.value` field (e.g. a TSL uniform). */
 function isValueWrapper(value: unknown): value is { value: unknown } {
   return isRecord(value) && "value" in value;
 }
 
-/** Resolves a target node to the object and property key to read/write. */
-function locate(node: TargetNode): TargetBinding | null {
-  const target = resolveTarget(node.target);
-  if (target === null) return null;
-
+/** Returns the property key to read/write on `target`, or `null` when edited in place. */
+function targetKey(node: TargetNode, target: UnknownRecord): string | null {
   // Targets without a property or `.value` wrapper (e.g. THREE.Color, Vector3) are edited in place
-  const key = node.property ?? ("value" in target ? "value" : null);
-  return { target, key };
+  return node.property ?? ("value" in target ? "value" : null);
 }
 
-/** Clamps a number to the `[0, 1]` range. */
-function clamp01(value: number): number {
-  return Math.max(0, Math.min(1, value));
+/** Validates `debounce`, warning once and falling back to 0 if invalid. */
+function resolveDelay(delay: number | undefined, label: string): number {
+  if (delay === undefined) return 0;
+  if (Number.isFinite(delay) && delay >= 0) return delay;
+
+  warnOnce(
+    `"${label}": \`debounce\` must be a non-negative finite number (got ${delay}), ignored.`,
+  );
+  return 0;
 }
 
 /** @internal Resolves a target or ref to its underlying object. */
@@ -61,35 +66,40 @@ export function resolveTarget(target: unknown): UnknownRecord | null {
 /** @internal Creates an Access handle for a control. */
 export function accessOf(resolve: Resolve): Access {
   return {
-    get() {
+    get: () => {
       const node = resolve();
       if (node === null) return undefined;
       if (isControlledNode(node)) return node.value;
 
-      const location = locate(node);
-      if (location === null) return undefined;
-      if (location.key === null) return location.target;
+      const target = resolveTarget(node.target);
+      if (target === null) return undefined;
 
-      const current = location.target[location.key];
+      const key = targetKey(node, target);
+      if (key === null) return target;
+
+      const current = target[key];
       return isValueWrapper(current) ? current.value : current;
     },
-    set(value) {
+    set: (value) => {
       const node = resolve();
       // Controlled nodes are updated by React via onChange rather than direct mutation
       if (node === null || isControlledNode(node)) return;
 
-      const location = locate(node);
-      if (location === null || location.key === null) return;
+      const target = resolveTarget(node.target);
+      if (target === null) return;
 
-      const current = location.target[location.key];
+      const key = targetKey(node, target);
+      if (key === null) return;
+
+      const current = target[key];
       if (isValueWrapper(current)) current.value = value;
-      else location.target[location.key] = value;
+      else target[key] = value;
     },
   };
 }
 
 /** @internal Creates a Notifier for a control. */
-export function createNotifier(resolve: Resolve, label?: string): Notifier {
+export function createNotifier(resolve: Resolve, label: string): Notifier {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let cancelled = false;
 
@@ -109,66 +119,27 @@ export function createNotifier(resolve: Resolve, label?: string): Notifier {
   };
 
   return {
-    notify(value) {
+    notify: (value) => {
       if (cancelled) return;
       clearTimer();
 
-      const delay = resolve()?.debounce ?? 0;
-
-      if (!Number.isFinite(delay) || delay < 0) {
-        warnOnce(
-          `${label ? `"${label}": ` : ""}\`debounce\` must be a non-negative finite number (got ${delay}), ignored.`,
-        );
+      const delay = resolveDelay(resolve()?.debounce, label);
+      if (delay === 0) {
         emit(value);
         return;
       }
 
-      if (delay > 0) {
-        timer = setTimeout(() => {
-          timer = null;
-          emit(value);
-        }, delay);
-        return;
-      }
-
-      emit(value);
+      timer = setTimeout(() => {
+        timer = null;
+        emit(value);
+      }, delay);
     },
     pending: () => timer !== null,
-    cancel() {
+    cancel: () => {
       cancelled = true;
       clearTimer();
     },
   };
-}
-
-/** @internal Parses a `#rgb` or `#rrggbb` string into a 24-bit hex number. */
-export function hexStringToNumber(hex: string): number {
-  const raw = hex.slice(1);
-  const full =
-    raw.length === 3
-      ? raw[0] + raw[0] + raw[1] + raw[1] + raw[2] + raw[2]
-      : raw;
-  return parseInt(full, 16);
-}
-
-/** @internal Formats a 24-bit hex number as a `#rrggbb` string. */
-export function numberToHexString(hex: number): string {
-  return `#${(hex & 0xffffff).toString(16).padStart(6, "0")}`;
-}
-
-/** @internal Converts a normalized `{ r, g, b }` object into a 24-bit hex number. */
-export function rgbToHex(rgb: RgbLike): number {
-  const r = Math.round(clamp01(rgb.r) * 255);
-  const g = Math.round(clamp01(rgb.g) * 255);
-  const b = Math.round(clamp01(rgb.b) * 255);
-  return (r << 16) | (g << 8) | b;
-}
-
-/** @internal Writes a 24-bit hex number into a normalized `{ r, g, b }` object in place. */
-export function writeHexToRgb(hex: number, target: RgbLike): void {
-  target.r = ((hex >> 16) & 255) / 255;
-  target.g = ((hex >> 8) & 255) / 255;
-  target.b = (hex & 255) / 255;
 }
 
 /** @internal Creates a validated slot for primitive and select values. */
@@ -180,7 +151,7 @@ export function typedSlot<T>(
   onWrite: (value: T) => void,
 ): Slot<T> {
   return {
-    get() {
+    get: () => {
       const value = access.get();
       if (guard(value)) return value;
       warnOnce(
@@ -188,7 +159,7 @@ export function typedSlot<T>(
       );
       return fallback;
     },
-    set(value) {
+    set: (value) => {
       if (!guard(access.get())) return;
       access.set(value);
       onWrite(value);
@@ -196,17 +167,17 @@ export function typedSlot<T>(
   };
 }
 
-/** @internal Creates a hex color slot backed by a `THREE.Color`-like object. */
+/** @internal Creates a hex color slot backed by a `THREE.Color` like object. */
 export function colorSlot(
   access: Access,
   onWrite: (value: unknown) => void,
 ): Slot<number> {
   return {
-    get() {
+    get: () => {
       const color = access.get();
       return isColor(color) ? color.getHex() : 0;
     },
-    set(hex) {
+    set: (hex) => {
       const color = access.get();
       if (!isColor(color)) return;
       color.setHex(hex);
@@ -221,11 +192,11 @@ export function rgbSlot(
   onWrite: (value: unknown) => void,
 ): Slot<number> {
   return {
-    get() {
+    get: () => {
       const rgb = access.get();
       return isRgb(rgb) ? rgbToHex(rgb) : 0;
     },
-    set(hex) {
+    set: (hex) => {
       const rgb = access.get();
       if (!isRgb(rgb)) return;
       writeHexToRgb(hex, rgb);
@@ -240,11 +211,11 @@ export function hexStringSlot(
   onWrite: (value: string) => void,
 ): Slot<number> {
   return {
-    get() {
+    get: () => {
       const value = access.get();
       return isHexColorString(value) ? hexStringToNumber(value) : 0;
     },
-    set(hex) {
+    set: (hex) => {
       if (!isHexColorString(access.get())) return;
       const formatted = numberToHexString(hex);
       access.set(formatted);
@@ -259,16 +230,31 @@ export function hexNumberSlot(
   onWrite: (value: number) => void,
 ): Slot<number> {
   return {
-    get() {
+    get: () => {
       const value = access.get();
       return isNumber(value) ? value : 0;
     },
-    set(hex) {
+    set: (hex) => {
       if (!isNumber(access.get())) return;
       access.set(hex);
       onWrite(hex);
     },
   };
+}
+
+/** @internal Picks a color slot for supported color values, or returns null if not a color. */
+export function createColorSlot(
+  value: unknown,
+  color: boolean | undefined,
+  access: Access,
+  onWrite: (value: unknown) => void,
+): Slot<number> | null {
+  if (color === true && isNumber(value)) return hexNumberSlot(access, onWrite);
+  if (color !== false && isHexColorString(value))
+    return hexStringSlot(access, onWrite);
+  if (isColor(value)) return colorSlot(access, onWrite);
+  if (isRgb(value)) return rgbSlot(access, onWrite);
+  return null;
 }
 
 /** @internal Creates a numeric slot for one axis (`x`, `y`, `z`, `w`) of a vector object. */
@@ -278,11 +264,11 @@ export function axisSlot(
   onWrite: (value: unknown) => void,
 ): Slot<number> {
   return {
-    get() {
+    get: () => {
       const vector = access.get();
       return isVector(vector) ? (vector[axis] ?? 0) : 0;
     },
-    set(value) {
+    set: (value) => {
       const vector = access.get();
       if (!isVector(vector)) return;
       vector[axis] = value;

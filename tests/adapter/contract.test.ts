@@ -1,44 +1,62 @@
-import { describe, expect, it } from "vitest";
-import { Parameters } from "three/addons/inspector/tabs/Parameters.js";
 import { WebGPURenderer } from "three/webgpu";
+import { describe, expect, it, vi } from "vitest";
+import { ensureInspector } from "../../src/adapter/inspector";
 import {
   applyNumberLimits,
+  assertInspectorEditor,
   assertRuntimeGroup,
+  assertValueEditor,
   removeEditor,
   removeFolder,
   removeRoot,
-  type InspectorEditor,
+  type ValueEditor,
 } from "../../src/adapter/internals";
-import type { Group } from "../../src/internal-types";
+import type { InspectorGroup } from "../../src/internal-types";
 import { isWebGPURenderer } from "../../src/utils/guards";
+import { createRoot, query } from "../helpers";
 
 type Fixture = ReturnType<typeof createFixture>;
 
-type EditorMaker = readonly [
-  string,
-  (group: Group, fixture: Fixture) => unknown,
-];
+type EditorMaker = {
+  readonly kind: string;
+  readonly make: (group: InspectorGroup, fixture: Fixture) => unknown;
+  readonly isValue: boolean;
+};
 
-function createRoot(): Group {
-  return new Parameters({} as string).createGroup("ContractRoot");
+function withRoot(run: (root: InspectorGroup) => void): void {
+  const root = createRoot();
+  try {
+    run(root);
+  } finally {
+    removeRoot(root);
+  }
 }
 
 function createFixture() {
   return { n: 0.5, s: "a", c: 0xff0000, b: true, t: "x", f: () => {} };
 }
 
-function asEditor(editor: unknown): InspectorEditor {
-  return editor as InspectorEditor;
+function asValueEditor<T = unknown>(editor: unknown): ValueEditor<T> {
+  assertValueEditor<T>(editor);
+  return editor;
 }
 
 const editorMakers: readonly EditorMaker[] = [
-  ["number", (g, p) => g.add(p, "n")],
-  ["slider", (g, p) => g.add(p, "n", 0, 1, 0.1)],
-  ["select", (g, p) => g.add(p, "s", ["a", "b"])],
-  ["color", (g, p) => g.addColor(p, "c")],
-  ["boolean", (g, p) => g.add(p, "b")],
-  ["text", (g, p) => g.add(p, "t")],
-  ["button", (g, p) => g.add(p, "f")],
+  { kind: "number", make: (group, f) => group.add(f, "n"), isValue: true },
+  {
+    kind: "slider",
+    make: (group, f) => group.add(f, "n", 0, 1, 0.1),
+    isValue: true,
+  },
+  {
+    kind: "select",
+    make: (group, f) => group.add(f, "s", ["a", "b"]),
+    isValue: true,
+  },
+  { kind: "color", make: (group, f) => group.addColor(f, "c"), isValue: true },
+  { kind: "boolean", make: (group, f) => group.add(f, "b"), isValue: true },
+  { kind: "text", make: (group, f) => group.add(f, "t"), isValue: true },
+  { kind: "button", make: (group, f) => group.add(f, "f"), isValue: false },
 ];
 
 describe("three.js runtime contract", () => {
@@ -46,128 +64,186 @@ describe("three.js runtime contract", () => {
     const renderer = new WebGPURenderer({
       canvas: document.createElement("canvas"),
     });
-    expect(isWebGPURenderer(renderer)).toBe(true);
-    renderer.dispose();
+    try {
+      expect(isWebGPURenderer(renderer)).toBe(true);
+    } finally {
+      renderer.dispose();
+    }
   });
 
-  it("ParametersGroup exposes objects, paramList, and parameters and supports removal", () => {
+  it("ensureInspector upgrades a real renderer and creates valid runtime groups", () => {
+    const renderer = new WebGPURenderer({
+      canvas: document.createElement("canvas"),
+    });
+    vi.spyOn(renderer, "init").mockReturnValue(new Promise(() => {}));
+
+    try {
+      const inspector = ensureInspector(renderer);
+      expect(renderer.inspector).toBe(inspector);
+
+      const group = inspector.createParameters("Contract");
+      try {
+        expect(() => assertRuntimeGroup(group)).not.toThrow();
+      } finally {
+        removeRoot(group);
+      }
+    } finally {
+      renderer.dispose();
+    }
+  });
+
+  it("ValueNumber exposes an HTMLInputElement and accepts min/max/step limits", () => {
+    withRoot((root) => {
+      assertRuntimeGroup(root);
+      const editor = root.add({ val: 5 }, "val");
+
+      expect(() =>
+        applyNumberLimits(editor, { min: 0, max: 10, step: 0.5 }),
+      ).not.toThrow();
+
+      const input = (editor as unknown as { input: HTMLInputElement }).input;
+      expect(input).toBeInstanceOf(HTMLInputElement);
+      expect(input.min).toBe("0");
+      expect(input.max).toBe("10");
+      expect(input.step).toBe("0.5");
+    });
+  });
+
+  it("removeEditor removes an editor from ParametersGroup.objects", () => {
+    withRoot((root) => {
+      assertRuntimeGroup(root);
+      const editor = root.add({ val: 5 }, "val");
+
+      removeEditor(root, editor);
+      expect(root.objects).toHaveLength(0);
+    });
+  });
+
+  it("removeFolder detaches a subfolder from its parent group", () => {
+    withRoot((root) => {
+      const sub = root.addFolder("Sub");
+      assertRuntimeGroup(sub);
+      expect(() => removeFolder(root, sub)).not.toThrow();
+    });
+  });
+
+  it("removeRoot removes the group and hides the Parameters tab when empty", () => {
     const root = createRoot();
     assertRuntimeGroup(root);
+    const hideSpy = vi.spyOn(root.parameters, "hide");
 
-    // Number editor exposes HTMLInputElement and accepts min/max/step
-    const proxy = { val: 5 };
-    const editor = root.add(proxy, "val");
-    expect(() =>
-      applyNumberLimits(editor, { min: 0, max: 10, step: 0.5 }),
-    ).not.toThrow();
+    removeRoot(root);
 
-    const input = (editor as unknown as { input: HTMLInputElement }).input;
-    expect(input).toBeInstanceOf(HTMLInputElement);
-    expect(input.min).toBe("0");
-    expect(input.max).toBe("10");
-    expect(input.step).toBe("0.5");
-
-    // Editor removal
-    removeEditor(root, editor);
-    expect(root.objects).toHaveLength(0);
-
-    // Subfolder creation and removal
-    const sub = root.addFolder("Sub");
-    assertRuntimeGroup(sub);
-    expect(() => removeFolder(root, sub)).not.toThrow();
-
-    // Root removal
-    expect(() => removeRoot(root)).not.toThrow();
     expect(root.parameters.groups).not.toContain(root);
+    expect(hideSpy).toHaveBeenCalledTimes(1);
   });
 });
 
-describe("three.js editor & group visibility / listen contract", () => {
+describe("three.js editor behavior contract", () => {
   it.each(editorMakers)(
-    "%s editor exposes domElement and toggles visibility via show/hide",
-    (_kind, make) => {
-      const root = createRoot();
-      assertRuntimeGroup(root);
+    "$kind editor satisfies runtime assertions and toggles visibility idempotently",
+    ({ make, isValue }) => {
+      withRoot((root) => {
+        assertRuntimeGroup(root);
 
-      const editor = asEditor(make(root, createFixture()));
-      expect(editor.domElement).toBeInstanceOf(HTMLElement);
+        const editor: unknown = make(root, createFixture());
+        if (isValue) assertValueEditor(editor);
+        else assertInspectorEditor(editor);
 
-      const entry = root.objects.find((o) => o.editor === editor);
-      const wrapper = (
-        entry?.subItem as { domElement?: HTMLElement } | undefined
-      )?.domElement;
-      if (!(wrapper instanceof HTMLElement))
-        throw new Error(
-          "Expected editor subItem.domElement to be an HTMLElement",
-        );
+        expect(editor.domElement).toBeInstanceOf(HTMLElement);
 
-      editor.hide();
-      expect(wrapper.style.display).toBe("none");
+        const entry = root.objects.find((o) => o.editor === editor);
+        const wrapper = (
+          entry?.subItem as { domElement?: HTMLElement } | undefined
+        )?.domElement;
+        if (!(wrapper instanceof HTMLElement))
+          throw new Error(
+            "Expected editor subItem.domElement to be an HTMLElement",
+          );
 
-      editor.show();
-      expect(wrapper.style.display).toBe("");
+        editor.hide();
+        editor.hide();
+        expect(wrapper.style.display).toBe("none");
+
+        editor.show();
+        editor.show();
+        expect(wrapper.style.display).toBe("");
+      });
     },
   );
 
-  it("ParametersGroup.hide()/show() toggles its paramList wrapper", () => {
-    const root = createRoot();
-    const sub = root.addFolder("Sub");
-    assertRuntimeGroup(sub);
+  it("ParametersGroup.hide()/show() toggles its paramList wrapper idempotently", () => {
+    withRoot((root) => {
+      const sub = root.addFolder("Sub");
+      assertRuntimeGroup(sub);
 
-    sub.hide();
-    expect(sub.paramList.domElement.style.display).toBe("none");
+      sub.hide();
+      sub.hide();
+      expect(sub.paramList.domElement.style.display).toBe("none");
 
-    sub.show();
-    expect(sub.paramList.domElement.style.display).toBe("");
+      sub.show();
+      sub.show();
+      expect(sub.paramList.domElement.style.display).toBe("");
+    });
   });
 
   it("editor.setValue() dispatches change synchronously", () => {
-    const root = createRoot();
-    const editor = asEditor(root.add(createFixture(), "n"));
+    withRoot((root) => {
+      const editor = asValueEditor<number>(root.add(createFixture(), "n"));
 
-    const seen: unknown[] = [];
-    editor.addEventListener("change", (e) => seen.push(e.value));
+      const seen: unknown[] = [];
+      const target = editor as unknown as {
+        addEventListener(
+          type: "change",
+          listener: (event: { value: unknown }) => void,
+        ): void;
+      };
+      target.addEventListener("change", (e) => seen.push(e.value));
 
-    editor.setValue(3);
-    expect(seen).toEqual([3]);
+      editor.setValue(3);
+      expect(seen).toEqual([3]);
+    });
   });
 
-  // Browsers snap range inputs to step (jsdom doesn't), so `listen` never diffs against `getValue()`
+  // Browsers snap range values to `step`, so `getValue()` can differ from what was set.
+  // jsdom doesn't snap, so this pins that `getValue()` reads the range input.
   it("slider reads getValue() from its range input", () => {
-    const root = createRoot();
-    const slider = asEditor(root.add(createFixture(), "n", 0, 1, 0.1));
+    withRoot((root) => {
+      const slider = asValueEditor<number>(
+        root.add(createFixture(), "n", 0, 1, 0.1),
+      );
+      const range = query<HTMLInputElement>(
+        slider.domElement,
+        'input[type="range"]',
+      );
 
-    const range = slider.domElement.querySelector('input[type="range"]');
-    if (!(range instanceof HTMLInputElement))
-      throw new Error("Expected slider range input");
-
-    slider.setValue(0.4);
-    expect(range.value).toBe("0.4");
-    expect(slider.getValue()).toBe(0.4);
+      slider.setValue(0.4);
+      expect(range.value).toBe("0.4");
+      expect(slider.getValue()).toBe(0.4);
+    });
   });
 
   it("select.setValue() with an unknown value yields undefined", () => {
-    const root = createRoot();
-    const select = asEditor(root.add(createFixture(), "s", ["a", "b"]));
+    withRoot((root) => {
+      const select = asValueEditor<string>(
+        root.add(createFixture(), "s", ["a", "b"]),
+      );
 
-    select.setValue("zzz");
-    expect(select.getValue()).toBeUndefined();
+      select.setValue("zzz");
+      expect(select.getValue()).toBeUndefined();
+    });
   });
 
-  it("editor.domElement.contains(document.activeElement) detects focus", () => {
-    const root = createRoot();
-    const editor = asEditor(root.add(createFixture(), "t"));
-
-    document.body.append(editor.domElement);
-    try {
-      const input = editor.domElement.querySelector("input");
-      if (!(input instanceof HTMLInputElement))
-        throw new Error("Expected text input");
-
-      input.focus();
-      expect(editor.domElement.contains(document.activeElement)).toBe(true);
-    } finally {
-      editor.domElement.remove();
-    }
-  });
+  it.each(
+    editorMakers.filter(({ kind }) => kind === "text" || kind === "number"),
+  )(
+    "$kind editor renders an input[type=$kind] inside domElement",
+    ({ kind, make }) => {
+      withRoot((root) => {
+        const editor = asValueEditor(make(root, createFixture()));
+        const input = query<HTMLInputElement>(editor.domElement, "input");
+        expect(input.type).toBe(kind);
+      });
+    },
+  );
 });

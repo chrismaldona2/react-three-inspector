@@ -1,8 +1,8 @@
 import { REVISION } from "three/webgpu";
-import type { Group } from "../internal-types";
+import type { InspectorGroup } from "../internal-types";
 import type { NumberOptions } from "../types";
-import { isRecord } from "../utils/guards";
-import { PREFIX } from "../utils/log";
+import { isRecord, type UnknownRecord } from "../utils/guards";
+import { InspectorError } from "../utils/log";
 
 type ItemNode = {
   readonly parent: ItemNode | null;
@@ -19,56 +19,71 @@ type ParametersTab = {
   hide(): unknown;
 };
 
-type RuntimeGroup = Group & {
+type RuntimeGroup = InspectorGroup & {
   readonly objects: GroupEntry[];
   readonly paramList: ItemNode;
   readonly parameters: ParametersTab;
 };
 
-/** @internal Runtime shape of a Three.js Inspector Value editor (fills gaps in `@types/three`). */
-export type InspectorEditor<T = unknown> = {
+/** @internal Base runtime shape of a Three.js Inspector editor (fills gaps in `@types/three`). */
+export type InspectorEditor = {
   readonly domElement: HTMLElement;
   name(label: string): unknown;
   info(text: string): unknown;
   show(): unknown;
   hide(): unknown;
-  getValue(): T;
-  setValue(value: T): unknown;
-  addEventListener(
-    type: "change",
-    listener: (event: { value: T }) => void,
-  ): void;
 };
 
-/** Checks whether `value` has the `parent` and `remove` shape of an Inspector item node. */
-function isItemNode(value: unknown): value is ItemNode {
-  if (!isRecord(value) || typeof value.remove !== "function") return false;
+/** @internal Runtime shape of a Three.js Inspector value editor. */
+export type ValueEditor<T = unknown> = InspectorEditor & {
+  getValue(): T;
+  setValue(value: T): unknown;
+};
 
-  const parent = value.parent;
+function hasMethod<K extends string>(
+  value: unknown,
+  key: K,
+): value is UnknownRecord & Record<K, (...args: never[]) => unknown> {
+  return isRecord(value) && typeof value[key] === "function";
+}
+
+function isElement(value: unknown): value is HTMLElement {
   return (
-    parent == null || (isRecord(parent) && typeof parent.remove === "function")
+    isRecord(value) &&
+    typeof value.tagName === "string" &&
+    isRecord(value.ownerDocument) &&
+    hasMethod(value, "addEventListener") &&
+    hasMethod(value, "removeEventListener") &&
+    hasMethod(value, "contains")
   );
 }
 
-/** Checks whether `value` has the `editor` and `subItem` shape of a group entry. */
+function isItemNode(value: unknown): value is ItemNode {
+  return (
+    hasMethod(value, "remove") &&
+    (value.parent == null || hasMethod(value.parent, "remove"))
+  );
+}
+
+function isInputElement(value: unknown): value is HTMLInputElement {
+  return isElement(value) && value.tagName === "INPUT";
+}
+
 function isGroupEntry(value: unknown): value is GroupEntry {
   return isRecord(value) && "editor" in value && "subItem" in value;
 }
 
-/** Checks whether `value` has the `groups` and `hide` shape of the Parameters tab. */
 function isParametersTab(value: unknown): value is ParametersTab {
   return (
-    isRecord(value) &&
-    Array.isArray(value.groups) &&
-    typeof value.hide === "function"
+    isRecord(value) && Array.isArray(value.groups) && hasMethod(value, "hide")
   );
 }
 
 /** @internal Thrown when Three.js no longer exposes an expected Inspector field. */
-export class UnsupportedThreeError extends Error {
+export class UnsupportedThreeError extends InspectorError {
   constructor(detail: string) {
     super(
-      `${PREFIX} Unsupported three r${REVISION}: ${detail}. This three.js version is not supported yet; please open an issue.`,
+      `Unsupported three r${REVISION}: ${detail}. This three.js version is not supported yet; please open an issue.`,
     );
     this.name = "UnsupportedThreeError";
   }
@@ -76,7 +91,7 @@ export class UnsupportedThreeError extends Error {
 
 /** @internal Asserts that `group` exposes the internal fields needed for cleanup. */
 export function assertRuntimeGroup(
-  group: Group,
+  group: InspectorGroup,
 ): asserts group is RuntimeGroup {
   const value: unknown = group;
   if (
@@ -85,27 +100,58 @@ export function assertRuntimeGroup(
     !value.objects.every(isGroupEntry) ||
     !isItemNode(value.paramList) ||
     !isParametersTab(value.parameters)
-  ) {
+  )
     throw new UnsupportedThreeError(
       "ParametersGroup no longer exposes `objects`, `paramList`, and `parameters`",
+    );
+}
+
+/** @internal Asserts that `value` exposes the base Inspector editor methods. */
+export function assertInspectorEditor(
+  value: unknown,
+): asserts value is InspectorEditor {
+  if (
+    !isRecord(value) ||
+    !isElement(value.domElement) ||
+    !hasMethod(value, "name") ||
+    !hasMethod(value, "info") ||
+    !hasMethod(value, "show") ||
+    !hasMethod(value, "hide")
+  )
+    throw new UnsupportedThreeError(
+      "Inspector editor no longer exposes `domElement`, `name`, `info`, `show`, and `hide`",
+    );
+}
+
+/** @internal Asserts that `value` exposes `getValue` and `setValue`. */
+export function assertValueEditor<T>(
+  value: unknown,
+): asserts value is ValueEditor<T> {
+  assertInspectorEditor(value);
+  if (!hasMethod(value, "getValue") || !hasMethod(value, "setValue")) {
+    throw new UnsupportedThreeError(
+      "Inspector value editor no longer exposes `getValue` and `setValue`",
     );
   }
 }
 
 /** @internal Removes an editor from a group's DOM list and internal `objects` array. */
-export function removeEditor(group: Group, editor: unknown): void {
+export function removeEditor(group: InspectorGroup, editor: unknown): void {
   assertRuntimeGroup(group);
 
   const index = group.objects.findIndex((entry) => entry.editor === editor);
   const entry = group.objects[index];
-  if (entry === undefined) return;
+  if (!entry) return;
 
   group.paramList.remove(entry.subItem);
   group.objects.splice(index, 1);
 }
 
 /** @internal Detaches a subfolder's DOM list from its parent group. */
-export function removeFolder(parent: Group, child: Group): void {
+export function removeFolder(
+  parent: InspectorGroup,
+  child: InspectorGroup,
+): void {
   assertRuntimeGroup(parent);
   assertRuntimeGroup(child);
 
@@ -113,7 +159,7 @@ export function removeFolder(parent: Group, child: Group): void {
 }
 
 /** @internal Removes a root group from the Parameters tab and hides the tab if empty. */
-export function removeRoot(group: Group): void {
+export function removeRoot(group: InspectorGroup): void {
   assertRuntimeGroup(group);
 
   const { groups } = group.parameters;
@@ -135,10 +181,7 @@ export function applyNumberLimits(
   if (min === undefined && max === undefined && step === undefined) return;
 
   const input = isRecord(editor) ? editor.input : undefined;
-  if (
-    typeof HTMLInputElement === "undefined" ||
-    !(input instanceof HTMLInputElement)
-  ) {
+  if (!isInputElement(input)) {
     throw new UnsupportedThreeError("ValueNumber no longer exposes `input`");
   }
 

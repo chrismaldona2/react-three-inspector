@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { disposeAll, once, withRollback } from "../../src/utils/lifecycle";
+import {
+  disposeAll,
+  once,
+  whenLoaded,
+  withRollback,
+} from "../../src/utils/lifecycle";
 
 describe("once", () => {
   it("invokes the wrapped function at most once", () => {
@@ -103,5 +108,57 @@ describe("disposeAll", () => {
     expect(errorSpy).toHaveBeenCalledTimes(1);
     expect(errorSpy).toHaveBeenCalledWith(expect.any(String), second);
     expect(disposers).toHaveLength(0);
+  });
+});
+
+describe("whenLoaded", () => {
+  it("invokes onLoad when the promise resolves", async () => {
+    const onLoad = vi.fn();
+    whenLoaded(Promise.resolve("mod"), onLoad, "Failed:");
+
+    await Promise.resolve();
+    expect(onLoad).toHaveBeenCalledWith("mod");
+  });
+
+  it("skips onLoad if cancelled before resolution", async () => {
+    let resolve!: (value: string) => void;
+    const promise = new Promise<string>((r) => {
+      resolve = r;
+    });
+    const onLoad = vi.fn();
+
+    const cancel = whenLoaded(promise, onLoad, "Failed:");
+    cancel();
+    resolve("mod");
+
+    await promise;
+    expect(onLoad).not.toHaveBeenCalled();
+  });
+
+  it("logs errors on rejection unless cancelled first", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const err = new Error("import failed");
+
+    whenLoaded(Promise.reject(err), vi.fn(), "Failed to load:");
+    await vi.waitFor(() => {
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining("Failed to load:"),
+        err,
+      );
+    });
+
+    errorSpy.mockClear();
+
+    let reject!: (reason: unknown) => void;
+    const promise = new Promise<string>((_, r) => {
+      reject = r;
+    });
+    const cancel = whenLoaded(promise, vi.fn(), "Failed to load:");
+    cancel();
+    reject(err);
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(errorSpy).not.toHaveBeenCalled();
   });
 });
