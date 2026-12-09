@@ -1,6 +1,6 @@
 {
   "name": "react-three-inspector",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Declarative debug controls and Three.js WebGPU Inspector integration for React Three Fiber.",
   "type": "module",
   "sideEffects": false,
