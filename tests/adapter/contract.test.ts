@@ -64,6 +64,7 @@ describe("three.js runtime contract", () => {
     const renderer = new WebGPURenderer({
       canvas: document.createElement("canvas"),
     });
+    vi.spyOn(renderer, "init").mockReturnValue(new Promise(() => {}));
     try {
       expect(isWebGPURenderer(renderer)).toBe(true);
     } finally {
