@@ -22,7 +22,7 @@ npm install react-three-inspector
 > Requires:
 >
 > - `@react-three/fiber ^9.0.0` (or `10.x` alpha, experimental)
-> - `three >=0.187.0`
+> - `three >=0.186.0`
 > - Three.js's `WebGPURenderer` (supports both WebGPU and WebGL 2 backends)
 
 ## Quick start
